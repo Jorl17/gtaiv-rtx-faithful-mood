@@ -21,20 +21,24 @@ namespace {
 constexpr float WIDTH = 520, FONT_SIZE = 17; /* before scaling */
 constexpr float LABELS = 165;     /* width of the names in front of the values */
 constexpr float NARROW_LABELS = 60;
-constexpr float BAR_END = 2.0f;   /* the strength of a light with a full bar. A typed number can go up to STRONGEST */
-const ImVec4 ROOM = {0.36f, 0.72f, 1.00f, 1}, BUILDING = {0.72f, 0.56f, 1.00f, 1}, ELSEWHERE = {0.36f, 0.84f, 0.66f, 1}, PEOPLE = {1.00f, 0.56f, 0.66f, 1};
+constexpr float NEAR_MIDDLE = 0.02f; /* a control this close to its middle moves to the middle */
+constexpr float WHEEL = 150;      /* width of a colour wheel */
+constexpr float LEAST_POPUP = 0.8f; /* the list for copying is at most this part of the height of the panel */
+const ImVec4 ROOM = {0.36f, 0.72f, 1.00f, 1}, BUILDING = {0.72f, 0.56f, 1.00f, 1}, ELSEWHERE = {0.36f, 0.84f, 0.66f, 1}, CUTSCENE = {1.00f, 0.80f, 0.36f, 1}, PEOPLE = {1.00f, 0.56f, 0.66f, 1};
 const ImVec4 FILL = {1.00f, 0.74f, 0.26f, 1}, LAMPS = {1.00f, 0.50f, 0.22f, 1}, FILTER = {0.86f, 0.62f, 0.38f, 1};
 const ImVec4 ON = {0.38f, 0.82f, 0.44f, 1}, OFF = {0.94f, 0.38f, 0.36f, 1}, NEUTRAL = {0.62f, 0.66f, 0.73f, 1};
 constexpr float HIGHEST = 0.95f;              /* of the window, as a part of the height of the screen */
 constexpr float OUTSIDE_DISTANCE = 25;        /* metres. Further away from the indoor lights, the camera is outside */
-constexpr UINT MESSAGE_OPEN = WM_APP, MESSAGE_CLOSE = WM_APP + 1;
+constexpr UINT MESSAGE_OPEN = WM_APP, MESSAGE_CLOSE = WM_APP + 1, MESSAGE_KEY = WM_APP + 2, MESSAGE_HOOK = WM_APP + 3;
 
 Surroundings g_here;
+char g_cutscene[CUTSCENE_NAME_SIZE]; /* the one that is playing, or that was playing while the panel was open */
+bool g_cutscene_plays, g_show_cutscene; /* g_show_cutscene: change to its tab */
 bool g_unsaved, g_close, g_save;
+bool g_presets_changed, g_save_presets; /* the player still types a name, or has finished */
 float g_scale, g_wanted_scale;
 HWND g_window;
-HHOOK g_hook;
-bool g_taken[256]; /* keys that we keep from the game until they are released */
+DWORD g_keyboard_thread;
 #ifdef PANEL_TEST
 DWORD g_thread;
 #endif
@@ -66,35 +70,63 @@ void mark(const char *) {}
 
 /* ----- The controls ----- */
 
-/* One value. The bar ends at the pointer, as with the sliders of RTX Remix. A right click opens the number for typing, and a
- * typed number can be higher than the end of the bar. */
-void value_control(const char *label, const char *id, float &value, const ImVec4 &colour, float bar_end, float strongest) {
+/* The position of a value on its bar. The usual value 1 is in the middle, so that small values are easy to set and the bar still
+ * reaches the strongest value. A bar that ends at 1 is even. */
+float curve(float strongest) { return strongest > 1 ? log2f(strongest) : 1; }
+float to_bar(float value, float strongest) { return powf(fmaxf(0, fminf(1, value / strongest)), 1 / curve(strongest)); }
+float from_bar(float position, float strongest) { return roundf(strongest * powf(position, curve(strongest)) * 1000) / 1000; }
+
+/* One value from 0 to `strongest`. The bar ends at the pointer, as with the sliders of RTX Remix. With two colours, the bar goes
+ * from -strongest in the first colour to strongest in the second one, and 0 in the middle changes nothing. A right click opens the
+ * number for typing. */
+void value_control(const char *label, const char *id, float &value, const ImVec4 &colour, float strongest, const ImVec4 *second = nullptr) {
     static ImGuiID typing;
+    static bool start_typing;
     ImGui::PushID(id);
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(label);
     ImGui::SameLine(LABELS * g_scale);
-    const ImVec2 start = ImGui::GetCursorScreenPos(), size = {ImGui::GetContentRegionAvail().x, ImGui::GetFrameHeight()};
-    const float part = fmaxf(0, fminf(1, value / bar_end)), rounding = ImGui::GetStyle().FrameRounding, grab = ImGui::GetStyle().GrabMinSize;
-    ImDrawList *list = ImGui::GetWindowDrawList();
-    list->AddRectFilled(start, {start.x + size.x, start.y + size.y}, ImGui::GetColorU32(ImGuiCol_FrameBg), rounding);
-    if (part > 0) list->AddRectFilled(start, {start.x + grab / 2 + (size.x - grab) * part, start.y + size.y}, ImGui::GetColorU32(ImVec4(colour.x, colour.y, colour.z, 0.45f)), rounding);
-    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(1, 1, 1, 0.08f));
-    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(1, 1, 1, 0.14f));
-    ImGui::PushStyleColor(ImGuiCol_SliderGrab, colour);
-    ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, ImVec4(1, 1, 1, 1));
     ImGui::SetNextItemWidth(-1);
-    if (typing == ImGui::GetID("##value")) ImGui::SetKeyboardFocusHere(), typing = 0;
-    g_unsaved |= ImGui::SliderFloat("##value", &value, 0, bar_end, "%.3f");
-    if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(1)) typing = ImGui::GetItemID();
-    mark(id);
-    ImGui::PopStyleColor(5);
-    value = isfinite(value) ? fmaxf(0, fminf(strongest, value)) : 1;
+    if (typing == ImGui::GetID("##value")) {
+        if (start_typing) ImGui::SetKeyboardFocusHere();
+        g_unsaved |= ImGui::InputFloat("##typed", &value, 0, 0, "%.3f", ImGuiInputTextFlags_AutoSelectAll);
+        if (!start_typing && ImGui::IsItemDeactivated()) typing = 0;
+        start_typing = false;
+        mark(id);
+    } else {
+        const ImVec2 start = ImGui::GetCursorScreenPos(), size = {ImGui::GetContentRegionAvail().x, ImGui::GetFrameHeight()};
+        const float rounding = ImGui::GetStyle().FrameRounding, grab = ImGui::GetStyle().GrabMinSize;
+        float position = second ? (value / strongest + 1) / 2 : to_bar(value, strongest);
+        char text[16];
+        snprintf(text, sizeof text, second && value ? "%+.3f" : "%.3f", value);
+        ImDrawList *list = ImGui::GetWindowDrawList();
+        list->AddRectFilled(start, {start.x + size.x, start.y + size.y}, ImGui::GetColorU32(ImGuiCol_FrameBg), rounding);
+        if (second) {
+            const float middle = start.x + size.x / 2;
+            const ImU32 left = ImGui::GetColorU32(ImVec4(colour.x, colour.y, colour.z, 0.6f)), right = ImGui::GetColorU32(ImVec4(second->x, second->y, second->z, 0.6f)), none = ImGui::GetColorU32(ImVec4(0.5f, 0.5f, 0.5f, 0.15f));
+            list->AddRectFilledMultiColor(start, {middle, start.y + size.y}, left, none, none, left);
+            list->AddRectFilledMultiColor({middle, start.y}, {start.x + size.x, start.y + size.y}, none, right, right, none);
+            list->AddLine({middle, start.y}, {middle, start.y + size.y}, ImGui::GetColorU32(ImVec4(1, 1, 1, 0.5f)), g_scale);
+        } else if (position > 0) list->AddRectFilled(start, {start.x + grab / 2 + (size.x - grab) * position, start.y + size.y}, ImGui::GetColorU32(ImVec4(colour.x, colour.y, colour.z, 0.45f)), rounding);
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(1, 1, 1, 0.08f));
+        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(1, 1, 1, 0.14f));
+        ImGui::PushStyleColor(ImGuiCol_SliderGrab, second ? ImVec4(0.85f, 0.87f, 0.90f, 1) : colour);
+        ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, ImVec4(1, 1, 1, 1));
+        if (ImGui::SliderFloat("##value", &position, 0, 1, text, ImGuiSliderFlags_NoInput)) {
+            const float moved = roundf((2 * position - 1) * strongest * 1000) / 1000;
+            value = !second ? from_bar(position, strongest) : fabsf(moved) < NEAR_MIDDLE * strongest ? 0 : moved;
+            g_unsaved = true;
+        }
+        if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(1)) typing = ImGui::GetItemID(), start_typing = true;
+        mark(id);
+        ImGui::PopStyleColor(5);
+    }
+    value = isfinite(value) ? fmaxf(second ? -strongest : 0, fminf(strongest, value)) : second ? 0 : 1;
     ImGui::PopID();
 }
 
-void strength_control(const char *label, const char *id, float &value, const ImVec4 &colour) { value_control(label, id, value, colour, BAR_END, STRONGEST); }
+void strength_control(const char *label, const char *id, float &value, const ImVec4 &colour) { value_control(label, id, value, colour, STRONGEST); }
 
 void heading(const char *text, const ImVec4 &colour) {
     ImGui::Dummy({0, 3 * g_scale});
@@ -120,10 +152,76 @@ bool choice_button(const char *label, bool chosen, const ImVec4 &colour, ImVec2 
 void mood_control(const char *id, Mood &mood) {
     char name[40];
     for (int i = 0; i < MOOD_VALUES; i++) {
-        const MoodValue &value = g_mood_values[i];
+        const PictureValue &value = g_mood_values[i];
         snprintf(name, sizeof name, "%s.%s", id, value.key);
-        value_control(value.label, name, mood.values[i], FILTER, value.strongest, value.strongest);
+        value_control(value.label, name, mood.values[i], FILTER, value.strongest);
     }
+}
+
+/* A colour wheel. The middle changes nothing. The player drags the point towards a colour, and a double click puts it back. */
+void wheel_control(const char *label, const char *id, float &x, float &y) {
+    constexpr int PARTS = 64;
+    constexpr float CIRCLE = 6.2831853f;
+    const float radius = WHEEL * g_scale / 2;
+    ImGui::PushID(id);
+    ImGui::BeginGroup();
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + fmaxf(0, radius - ImGui::CalcTextSize(label).x / 2));
+    ImGui::TextUnformatted(label);
+    const ImVec2 start = ImGui::GetCursorScreenPos(), middle = {start.x + radius, start.y + radius};
+    ImGui::InvisibleButton("##wheel", {2 * radius, 2 * radius});
+    mark(id);
+    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) x = y = 0, g_unsaved = true;
+    else if (ImGui::IsItemActive() && (ImGui::IsMouseDragging(0) || ImGui::IsMouseClicked(0))) {
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        float to_x = (mouse.x - middle.x) / radius, to_y = (middle.y - mouse.y) / radius;
+        const float distance = sqrtf(to_x * to_x + to_y * to_y);
+        if (distance > 1) to_x /= distance, to_y /= distance;
+        if (distance < 2 * NEAR_MIDDLE) to_x = to_y = 0;
+        x = roundf(to_x * 1000) / 1000, y = roundf(to_y * 1000) / 1000;
+        g_unsaved = true;
+    }
+    ImDrawList *list = ImGui::GetWindowDrawList();
+    const ImVec2 white = ImGui::GetFontTexUvWhitePixel();
+    list->PrimReserve(PARTS * 3, PARTS + 1);
+    const unsigned first = list->_VtxCurrentIdx;
+    list->PrimWriteVtx(middle, white, ImGui::GetColorU32(ImVec4(0.62f, 0.62f, 0.62f, 1)));
+    for (int i = 0; i < PARTS; i++) {
+        ImVec4 colour = {0, 0, 0, 1};
+        ImGui::ColorConvertHSVtoRGB((float)i / PARTS, 0.85f, 0.9f, colour.x, colour.y, colour.z);
+        const float angle = CIRCLE * (float)i / PARTS;
+        list->PrimWriteVtx({middle.x + cosf(angle) * radius, middle.y - sinf(angle) * radius}, white, ImGui::GetColorU32(colour));
+    }
+    for (int i = 0; i < PARTS; i++) {
+        list->PrimWriteIdx((ImDrawIdx)first);
+        list->PrimWriteIdx((ImDrawIdx)(first + 1 + (unsigned)i));
+        list->PrimWriteIdx((ImDrawIdx)(first + 1 + (unsigned)(i + 1) % PARTS));
+    }
+    list->AddCircle(middle, radius, ImGui::GetColorU32(ImVec4(0.07f, 0.08f, 0.10f, 1)), PARTS, 2 * g_scale);
+    const ImVec2 point = {middle.x + x * radius, middle.y - y * radius};
+    list->AddCircle(point, 7 * g_scale, ImGui::GetColorU32(ImVec4(0, 0, 0, 1)), 0, 4 * g_scale);
+    list->AddCircle(point, 7 * g_scale, ImGui::GetColorU32(ImVec4(1, 1, 1, 1)), 0, 2 * g_scale);
+    ImGui::EndGroup();
+    ImGui::PopID();
+}
+
+void colours_control(const char *id, Colours &colours) {
+    static const struct { ImVec4 left, right; } ends[] = {{{0.20f, 0.45f, 1.00f, 1}, {1.00f, 0.55f, 0.10f, 1}}, {{0.20f, 0.80f, 0.30f, 1}, {1.00f, 0.35f, 0.75f, 1}}};
+    float *values = colours.values;
+    char name[48];
+    for (const int i : {WARMTH, TINT, COLOUR_STRENGTH}) {
+        const PictureValue &value = g_colour_values[i];
+        snprintf(name, sizeof name, "%s.%s", id, value.key);
+        if (value.weakest < 0) value_control(value.label, name, values[i], ends[i].left, value.strongest, &ends[i].right);
+        else value_control(value.label, name, values[i], FILTER, value.strongest);
+    }
+    const float left = ImGui::GetCursorPosX(), space = (ImGui::GetContentRegionAvail().x - 2 * WHEEL * g_scale) / 3;
+    ImGui::SetCursorPosX(left + space);
+    snprintf(name, sizeof name, "%s.dark", id);
+    wheel_control("Dark parts", name, values[DARK_X], values[DARK_Y]);
+    ImGui::SameLine(left + 2 * space + WHEEL * g_scale);
+    snprintf(name, sizeof name, "%s.bright", id);
+    wheel_control("Bright parts", name, values[BRIGHT_X], values[BRIGHT_Y]);
+    ImGui::TextDisabled("Drag the point towards a colour. Double-click puts it back.");
 }
 
 void strengths_control(const char *id, Strengths &strengths) {
@@ -136,19 +234,26 @@ void strengths_control(const char *id, Strengths &strengths) {
     strength_control("On people (cutscenes)", name, strengths.people, PEOPLE);
 }
 
-/* One row of buttons: like the rest, own values, or off. Returns whether the choice has changed. */
-bool choice_control(const char *label, const char *id, const char *same, const char *off, Choice &choice) {
-    const struct { Choice choice; const char *label, *id; ImVec4 colour; } buttons[] = {{CHOICE_SAME, same, "inherit", NEUTRAL}, {CHOICE_OWN, "Own values", "own", ON}, {CHOICE_OFF, off, "off", OFF}};
+/* One row of buttons: like the rest, like the building (when `building` is its label), own values, or off. Returns whether the
+ * choice has changed. */
+bool choice_control(const char *label, const char *id, const char *same, const char *off, Choice &choice, const char *building = nullptr) {
+    const struct { Choice choice; const char *label, *id; ImVec4 colour; } buttons[] = {{CHOICE_SAME, same, "inherit", NEUTRAL}, {CHOICE_BUILDING, building, "building", BUILDING}, {CHOICE_OWN, "Own values", "own", ON}, {CHOICE_OFF, off, "off", OFF}};
     const Choice before = choice;
     char name[40];
     ImGui::PushID(id);
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(label);
     ImGui::SameLine(NARROW_LABELS * g_scale);
-    const ImVec2 size = {(ImGui::GetContentRegionAvail().x - 2 * ImGui::GetStyle().ItemSpacing.x) / 3, 0};
+    const int count = building ? 4 : 3;
+    const float space = ImGui::GetContentRegionAvail().x - (float)(count - 1) * ImGui::GetStyle().ItemSpacing.x;
+    float texts = 0;
+    for (const auto &button : buttons) texts += button.label ? ImGui::CalcTextSize(button.label).x : 0;
     for (const auto &button : buttons) {
+        if (!button.label) continue;
         if (button.choice != CHOICE_SAME) ImGui::SameLine();
-        if (choice_button(button.label, before == button.choice, button.colour, size)) choice = button.choice;
+        /* Four buttons fit only when a longer text gets a wider button */
+        const float width = building ? ImGui::CalcTextSize(button.label).x + (space - texts) / (float)count : space / (float)count;
+        if (choice_button(button.label, before == button.choice, button.colour, {width, 0})) choice = button.choice;
         snprintf(name, sizeof name, "%s.%s", id, button.id);
         mark(name);
     }
@@ -156,30 +261,246 @@ bool choice_control(const char *label, const char *id, const char *same, const c
     return choice != before;
 }
 
-void place_control(const char *title, const char *id, const char *same, const char *same_filter, const ImVec4 &colour, int room, int fills, int lamps) {
-    char name[40], text[80];
-    snprintf(text, sizeof text, g_here.found ? "%s: %d fill lights, %d lamps" : "%s", title, fills, lamps);
-    heading(text, colour);
-    if (!g_here.found) {
+/* ----- Copying values from another place ----- */
+
+void place_label(const Place &place, char *text, size_t size) {
+    char room[24] = "";
+    if (!place.cutscene[0] && place.room != WHOLE_BUILDING) snprintf(room, sizeof room, ", room %d", place.room);
+    if (place.name[0]) snprintf(text, size, "%s%s", place.name, room);
+    else if (place.cutscene[0]) snprintf(text, size, "Cutscene %s", place.cutscene);
+    else snprintf(text, size, "Unnamed building %d%s", place.section, room);
+}
+
+/* A button that opens the list of all other places with values of their own: first those around the player, then the rest. `Values`
+ * is Strengths or Mood, and `of` returns the values of a place, or NULL. */
+template <typename Values, typename Of> void copy_control(const char *id, Values &values, const Place *self, const Values *indoors, const Values *outside, Of of) {
+    const struct { const char *label, *id; const Place *place; } near_places[] = {
+        {"This cutscene", "cutscene", find_cutscene(g_cutscene)},
+        {"This room", "room", g_here.found ? find_place(&g_here.building, g_here.room) : nullptr},
+        {"This building", "building", g_here.found ? find_place(&g_here.building, WHOLE_BUILDING) : nullptr}};
+    char name[64], label[96];
+    const Values *chosen = nullptr;
+    int count = 0;
+    const auto entry = [&](const char *text, const char *item, const Values *from) {
+        if (!from || from == &values) return;
+        ImGui::PushID(count++);
+        if (ImGui::Selectable(text)) chosen = from;
+        snprintf(name, sizeof name, "%s.copy.%s", id, item);
+        mark(name);
+        ImGui::PopID();
+    };
+    ImGui::PushID(id);
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + LABELS * g_scale);
+    if (ImGui::Button("Copy from...", {ImGui::GetContentRegionAvail().x, 0})) ImGui::OpenPopup("copy");
+    snprintf(name, sizeof name, "%s.copy", id);
+    mark(name);
+    ImGui::SetNextWindowSizeConstraints({0, 0}, {(float)g_size.cx, (float)g_size.cy * LEAST_POPUP});
+    if (ImGui::BeginPopup("copy")) {
+        for (const auto &near_place : near_places)
+            if (near_place.place && near_place.place != self) entry(near_place.label, near_place.id, of(*near_place.place));
+        entry("All indoors", "indoors", indoors);
+        entry("Outside", "outside", outside);
+        if (count) ImGui::Separator();
+        for (int i = 0; i < g_place_count; i++) {
+            const Place &place = g_places[i];
+            bool listed = &place == self;
+            for (const auto &near_place : near_places) listed |= near_place.place == &place;
+            if (listed) continue;
+            place_label(place, label, sizeof label);
+            snprintf(name, sizeof name, "place%d", place.section);
+            char item[16];
+            snprintf(item, sizeof item, "%s", name);
+            entry(label, item, of(place));
+        }
+        if (!count) ImGui::TextDisabled("No other place has values yet.");
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
+    if (chosen) values = *chosen, g_unsaved = true;
+}
+
+const Strengths *strengths_of(const Place &place) { return place.has_strengths ? &place.strengths : nullptr; }
+const Mood *mood_of(const Place &place) { return place.has_mood ? &place.mood : nullptr; }
+const Colours *colours_of(const Place &place) { return place.has_colours ? &place.colours : nullptr; }
+
+void copy_strengths(const char *id, Strengths &strengths, const Place *self) { copy_control(id, strengths, self, &g_settings.general, (const Strengths *)nullptr, strengths_of); }
+void copy_mood(const char *id, Mood &mood, const Place *self) { copy_control(id, mood, self, g_settings.has_indoor_mood ? &g_settings.indoor_mood : nullptr, &g_settings.mood, mood_of); }
+
+void copy_colours(const char *id, Colours &colours, const Place *self) { copy_control(id, colours, self, (const Colours *)nullptr, (const Colours *)nullptr, colours_of); }
+
+/* ----- Presets ----- */
+
+void finish_presets() { g_presets_changed = true, g_save_presets = true; }
+
+/* The list of presets. Returns the one that the player wants to rename, otherwise -1. */
+int preset_list(const char *id, Colours &colours) {
+    static int asked = -1; /* the first click on Delete only asks */
+    int rename = -1;
+    char name[64];
+    if (ImGui::IsWindowAppearing()) asked = -1;
+    if (!g_preset_count) ImGui::TextDisabled("No presets yet.");
+    const float buttons = ImGui::CalcTextSize("Rename").x + ImGui::CalcTextSize("Really?").x + 4 * ImGui::GetStyle().FramePadding.x + 2 * ImGui::GetStyle().ItemSpacing.x;
+    const float width = (WIDTH - LABELS) * g_scale - buttons;
+    for (int i = 0; i < g_preset_count; i++) {
+        ImGui::PushID(i);
+        ImGui::AlignTextToFramePadding();
+        if (ImGui::Selectable(g_presets[i].name[0] ? g_presets[i].name : "(no name)", false, 0, {width, 0})) colours = g_presets[i].colours, g_unsaved = true;
+        snprintf(name, sizeof name, "%s.preset%d", id, i + 1);
+        mark(name);
+        ImGui::SameLine();
+        if (ImGui::Button("Rename")) rename = i, ImGui::CloseCurrentPopup();
+        snprintf(name, sizeof name, "%s.preset%d.rename", id, i + 1);
+        mark(name);
+        ImGui::SameLine();
+        if (ImGui::Button(asked == i ? "Really?###delete" : "Delete###delete", {ImGui::CalcTextSize("Really?").x + 2 * ImGui::GetStyle().FramePadding.x, 0})) {
+            if (asked == i) remove_preset(i), finish_presets(), asked = -1;
+            else asked = i;
+        }
+        snprintf(name, sizeof name, "%s.preset%d.delete", id, i + 1);
+        mark(name);
+        ImGui::PopID();
+    }
+    return rename;
+}
+
+/* Loads and stores presets. A preset is saved at once, because it does not belong to the place that the player is changing. */
+void presets_control(const char *id, Colours &colours) {
+    static int naming = -1;
+    static bool start_naming, named;
+    char name[64];
+    ImGui::PushID("presets");
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Presets");
+    ImGui::SameLine(LABELS * g_scale);
+    const ImVec2 half = {(ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2, 0};
+    if (ImGui::Button("Load...", half)) ImGui::OpenPopup("load");
+    snprintf(name, sizeof name, "%s.load", id);
+    mark(name);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(g_preset_count == MAX_PRESETS);
+    if (ImGui::Button("Save as preset", half) && add_preset(&colours)) naming = g_preset_count - 1, start_naming = true, finish_presets();
+    snprintf(name, sizeof name, "%s.store", id);
+    mark(name);
+    ImGui::EndDisabled();
+    ImGui::SetNextWindowSizeConstraints({0, 0}, {(float)g_size.cx, (float)g_size.cy * LEAST_POPUP});
+    if (ImGui::BeginPopup("load")) {
+        const int rename = preset_list(id, colours);
+        if (rename >= 0) naming = rename, start_naming = true;
+        ImGui::EndPopup();
+    } else if (naming >= 0 && naming < g_preset_count) {
+        Preset &preset = g_presets[naming];
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Name of the preset");
+        ImGui::SameLine(LABELS * g_scale);
+        ImGui::SetNextItemWidth(-1);
+        if (start_naming) ImGui::SetKeyboardFocusHere();
+        g_presets_changed |= ImGui::InputText("##preset", preset.name, sizeof preset.name, ImGuiInputTextFlags_AutoSelectAll);
+        if (!start_naming && ImGui::IsItemDeactivated()) named = true, finish_presets();
+        /* When a click ends the typing, the box stays until its end, because the buttons below would move away from the pointer. */
+        if (named && !ImGui::IsMouseDown(0)) naming = -1, named = false;
+        start_naming = false;
+        snprintf(name, sizeof name, "%s.presetname", id);
+        mark(name);
+    }
+    ImGui::PopID();
+}
+
+/* ----- The tabs ----- */
+
+/* Two buttons for something that is on or off. Returns whether the choice has changed. */
+bool switch_control(const char *label, const char *id, const char *on_label, const char *off_label, int &on) {
+    const int before = on;
+    char name[40];
+    ImGui::PushID(id);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label);
+    ImGui::SameLine(NARROW_LABELS * g_scale);
+    const ImVec2 half = {(ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2, 0};
+    if (choice_button(on_label, before, ON, half)) on = 1;
+    snprintf(name, sizeof name, "%s.on", id);
+    mark(name);
+    ImGui::SameLine();
+    if (choice_button(off_label, !before, OFF, half)) on = 0;
+    snprintf(name, sizeof name, "%s.off", id);
+    mark(name);
+    ImGui::PopID();
+    if (on != before) g_unsaved = true;
+    return on != before;
+}
+
+enum class Kind { Cutscene, Room, Building };
+
+/* The first time, the own values of a cutscene start as those that are on the screen. */
+void use_own_scene_mood(Place *place) {
+    int on;
+    if (!place->has_mood) place->mood = mood_in_use(place->cutscene, &on);
+    place->has_mood = 1;
+    place->choices[PART_FILTER] = CHOICE_OWN;
+}
+
+/* A place keeps its values when the player changes to another choice and back. */
+void place_control(Kind kind, const char *title, const char *id, const char *same, const ImVec4 &colour) {
+    char name[40];
+    const Building *building = g_here.found ? &g_here.building : nullptr;
+    const int room = kind == Kind::Room ? g_here.room : WHOLE_BUILDING;
+    heading(title, colour);
+    if (kind != Kind::Cutscene && !building) {
         ImGui::TextDisabled("You are outside, with no indoor lights nearby.");
         return;
     }
     ImGui::PushID(id);
-    Place *place = find_place(&g_here.building, room);
-    Choice lights = place ? place->lights : CHOICE_SAME, filter = place ? place->filter : CHOICE_SAME;
-    bool changed = choice_control("Lights", id, same, "Off: game lights", lights);
-    if (lights == CHOICE_OWN && place && !changed) strengths_control(id, place->strengths);
-    if (g_has_filter) {
-        snprintf(name, sizeof name, "%s.filter", id);
-        const bool filter_changed = choice_control("Filter", name, same_filter, "Off", filter);
-        if (filter == CHOICE_OWN && place && !filter_changed) mood_control(name, place->mood);
-        changed |= filter_changed;
-    }
-    if (changed) {
+    Place *place = kind == Kind::Cutscene ? find_cutscene(g_cutscene) : find_place(building, room);
+    const auto need_place = [&] {
+        if (!place) place = kind == Kind::Cutscene ? add_cutscene(g_cutscene) : add_place(building, room);
+        return place != nullptr;
+    };
+    const auto choice_of = [&](Part part) { return place ? place->choices[part] : CHOICE_SAME; };
+    const Building *picture_building = kind == Kind::Cutscene && !g_here.inside ? nullptr : building; /* the picture has no room when the player is outside */
+    Choice lights = choice_of(PART_LIGHTS), filter = choice_of(PART_FILTER), colours = choice_of(PART_COLOURS);
+    if (choice_control("Lights", id, same, "Off: game lights", lights) && need_place()) {
         g_unsaved = true;
-        if (!place) place = add_place(&g_here.building, room);
-        if (place) place->lights = lights, place->filter = filter;
-        if (place && lights == CHOICE_SAME && filter == CHOICE_SAME) remove_place(place), place = nullptr;
+        if (lights == CHOICE_OWN) use_own_strengths(place, building, g_here.room);
+        else place->choices[PART_LIGHTS] = lights;
+    } else if (lights == CHOICE_OWN && place) {
+        strengths_control(id, place->strengths);
+        copy_strengths(id, place->strengths, place);
+    }
+    if (g_has_filter) {
+        ImGui::Dummy({0, 3 * g_scale});
+        const Place *scene = g_cutscene_plays ? find_cutscene(g_cutscene) : nullptr;
+        if (kind != Kind::Cutscene && !g_here.inside) ImGui::TextDisabled("You are outside. You see these changes when you go in.");
+        else if (kind != Kind::Cutscene && g_cutscene_plays && !(scene && scene->choices[PART_FILTER] == CHOICE_BUILDING))
+            ImGui::TextDisabled("This cutscene does not use this filter, see the Cutscene tab.");
+        snprintf(name, sizeof name, "%s.filter", id);
+        const bool changed = kind == Kind::Cutscene ? choice_control("Filter", name, "Default", "Off", filter, "Same as building") : choice_control("Filter", name, same, "Off", filter);
+        if (changed && need_place()) {
+            g_unsaved = true;
+            if (filter == CHOICE_OWN && kind == Kind::Cutscene) use_own_scene_mood(place);
+            else if (filter == CHOICE_OWN) use_own_mood(place, building, g_here.room);
+            else place->choices[PART_FILTER] = filter;
+        } else if (filter == CHOICE_OWN && place) {
+            mood_control(name, place->mood);
+            copy_mood(name, place->mood, place);
+        }
+    }
+    if (g_has_colours) {
+        ImGui::Dummy({0, 3 * g_scale});
+        snprintf(name, sizeof name, "%s.colours", id);
+        bool changed;
+        if (kind == Kind::Building) { /* all indoors have no colours that a building could take over */
+            int on = colours == CHOICE_OWN;
+            changed = switch_control("Colours", name, "Own values", "Off", on);
+            if (changed) colours = on ? CHOICE_OWN : CHOICE_SAME;
+        } else changed = choice_control("Colours", name, same, "Off", colours);
+        if (changed && need_place()) {
+            g_unsaved = true;
+            if (colours == CHOICE_OWN) use_own_colours(place, picture_building, g_here.room);
+            else place->choices[PART_COLOURS] = colours;
+        } else if (colours == CHOICE_OWN && place) {
+            colours_control(name, place->colours);
+            copy_colours(name, place->colours, place);
+            presets_control(name, place->colours);
+        }
     }
     if (place) {
         ImGui::AlignTextToFramePadding();
@@ -191,6 +512,85 @@ void place_control(const char *title, const char *id, const char *same, const ch
         mark(name);
     }
     ImGui::PopID();
+}
+
+void indoors_control() {
+    heading("Every room and building without a choice of its own", ELSEWHERE);
+    switch_control("Lights", "general", "Our values", "Off: game lights", g_settings.general_enabled);
+    if (g_settings.general_enabled) {
+        strengths_control("general", g_settings.general);
+        copy_strengths("general", g_settings.general, nullptr);
+    }
+    if (!g_has_filter) return;
+    ImGui::Dummy({0, 3 * g_scale});
+    Choice filter = g_settings.indoor_filter;
+    if (choice_control("Filter", "indoors", "Same as outside", "Off", filter)) {
+        g_unsaved = true;
+        if (filter == CHOICE_OWN) use_own_indoor_mood();
+        else g_settings.indoor_filter = filter;
+    } else if (filter == CHOICE_OWN) {
+        mood_control("indoors", g_settings.indoor_mood);
+        copy_mood("indoors", g_settings.indoor_mood, nullptr);
+    }
+}
+
+void outside_control() {
+    heading("Outside", FILTER);
+    switch_control("Filter", "filter", "On", "Off", g_settings.filter_enabled);
+    if (!g_settings.filter_enabled) return;
+    mood_control("filter", g_settings.mood);
+    copy_mood("filter", g_settings.mood, nullptr);
+}
+
+const char *kind_of(const Place *place, const char *otherwise) { return !place ? otherwise : place->cutscene[0] ? "this cutscene" : place->room == WHOLE_BUILDING ? "this building" : "this room"; }
+
+/* Says which tab has the values that are in use now. */
+void in_use() {
+    const char *cutscene = g_cutscene_plays ? g_cutscene : "";
+    const Building *building = g_here.found && (g_here.inside || g_here.distance < OUTSIDE_DISTANCE) ? &g_here.building : nullptr;
+    const Building *filter_building = g_here.inside ? &g_here.building : nullptr;
+    const char *lights = kind_of(place_for(PART_LIGHTS, cutscene, building, g_here.room), "all indoors");
+    if (!g_has_filter) ImGui::TextDisabled("In use here: the lights of %s", lights);
+    else {
+        int inside;
+        const Place *filter = filter_in_use(cutscene, &inside);
+        const char *otherwise = inside && g_settings.indoor_filter != CHOICE_SAME ? "all indoors" : "outside";
+        ImGui::TextDisabled("In use here: the lights of %s, the filter of %s", lights, kind_of(filter, otherwise));
+        const Place *colours = place_for(PART_COLOURS, cutscene, filter_building, g_here.room);
+        if (colours && colours->choices[PART_COLOURS] == CHOICE_OWN) ImGui::TextDisabled("and the colours of %s", kind_of(colours, ""));
+    }
+}
+
+void tabs() {
+    char title[96];
+    if (!ImGui::BeginTabBar("tabs")) return;
+    const auto tab = [](const char *label, const char *id, bool select, auto content) {
+        const bool open = ImGui::BeginTabItem(label, nullptr, select ? ImGuiTabItemFlags_SetSelected : 0);
+        mark(id);
+        if (!open) return;
+        in_use();
+        content();
+        ImGui::EndTabItem();
+    };
+    const bool show_cutscene = g_show_cutscene;
+    g_show_cutscene = false;
+    if (g_cutscene[0]) {
+        tab("Cutscene", "tab.cutscene", show_cutscene, [&] {
+            snprintf(title, sizeof title, g_cutscene_plays ? "Cutscene %s" : "Cutscene %s, which has ended", g_cutscene);
+            place_control(Kind::Cutscene, title, "cutscene", "Same as the place", CUTSCENE);
+        });
+    }
+    tab("Room", "tab.room", false, [&] {
+        snprintf(title, sizeof title, g_here.found ? "%s: %d fill lights, %d lamps" : "%s", g_here.inside ? "This room" : "Closest room", g_here.room_fills, g_here.room_lamps);
+        place_control(Kind::Room, title, "room", "Same as building", ROOM);
+    });
+    tab("Building", "tab.building", false, [&] {
+        snprintf(title, sizeof title, g_here.found ? "%s: %d fill lights, %d lamps" : "%s", g_here.inside ? "This building" : "Closest building", g_here.building_fills, g_here.building_lamps);
+        place_control(Kind::Building, title, "building", "Same as all indoors", BUILDING);
+    });
+    tab("All indoors", "tab.indoors", false, indoors_control);
+    if (g_has_filter) tab("Outside", "tab.outside", false, outside_control);
+    ImGui::EndTabBar();
 }
 
 void size_control() {
@@ -209,7 +609,7 @@ void size_control() {
     ImGui::NewLine();
 }
 
-enum class Command { None, Save, Undo };
+enum class Command { None, Save, Cancel };
 
 /* The controls that scroll when they do not fit on the screen */
 void value_controls() {
@@ -222,29 +622,7 @@ void value_controls() {
         mark("filter.pause");
     }
     ImGui::BeginDisabled(!enabled);
-    place_control(g_here.inside ? "This room" : "Closest room", "room", "Same as building", "Same as building", ROOM, g_here.room, g_here.room_fills, g_here.room_lamps);
-    place_control(g_here.inside ? "This building" : "Closest building", "building", "Same as elsewhere", "Same as all indoors", BUILDING, WHOLE_BUILDING, g_here.building_fills, g_here.building_lamps);
-    heading("Everywhere else", ELSEWHERE);
-    const ImVec2 half = {(ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2, 0};
-    if (choice_button("Our values##general", g_settings.general_enabled, ON, half) && !g_settings.general_enabled) g_settings.general_enabled = 1, g_unsaved = true;
-    mark("general.own");
-    ImGui::SameLine();
-    if (choice_button("Off: game lights##general", !g_settings.general_enabled, OFF, half) && g_settings.general_enabled) g_settings.general_enabled = 0, g_unsaved = true;
-    mark("general.off");
-    if (g_settings.general_enabled) strengths_control("general", g_settings.general);
-    if (g_has_filter) {
-        heading("Mood filter: all indoors", FILTER);
-        const bool chosen = choice_control("Filter", "indoors", "Same as outside", "Off", g_settings.indoor_filter);
-        g_unsaved |= chosen;
-        if (g_settings.indoor_filter == CHOICE_OWN && !chosen) mood_control("indoors", g_settings.indoor_mood);
-        heading("Mood filter: outside", FILTER);
-        if (choice_button("On##filter", g_settings.filter_enabled, ON, half) && !g_settings.filter_enabled) g_settings.filter_enabled = 1, g_unsaved = true;
-        mark("filter.on");
-        ImGui::SameLine();
-        if (choice_button("Off##filter", !g_settings.filter_enabled, OFF, half) && g_settings.filter_enabled) g_settings.filter_enabled = 0, g_unsaved = true;
-        mark("filter.off");
-        if (g_settings.filter_enabled) mood_control("filter", g_settings.mood);
-    }
+    tabs();
     ImGui::EndDisabled();
     ImGui::Dummy({0, 3 * g_scale});
     ImGui::Separator();
@@ -266,16 +644,16 @@ Command controls() {
     if (choice_button("Save", g_unsaved, ON, button)) command = Command::Save;
     mark("save");
     ImGui::SameLine();
-    if (choice_button("Undo", g_unsaved, FILL, button)) command = Command::Undo;
-    mark("undo");
+    if (choice_button("Cancel", g_unsaved, OFF, button)) command = Command::Cancel;
+    mark("cancel");
     ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button("Close", button)) g_close = true;
     mark("close");
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(g_unsaved ? FILL : ON, g_unsaved ? "Not saved" : "Saved");
-    ImGui::TextDisabled("Drag a value, or right-click it and type. Enter saves, Esc closes.");
+    ImGui::TextColored(g_unsaved ? FILL : ON, g_unsaved ? "Not saved yet" : "Saved");
+    ImGui::TextDisabled("Drag a value, or right-click it and type. Enter saves, Esc closes.\nCancel goes back to what you saved last.");
     buttons_height = ImGui::GetCursorPosY() - top + 2 * ImGui::GetStyle().WindowPadding.y;
     return command;
 }
@@ -290,6 +668,8 @@ void set_style() {
     style.WindowPadding = {16, 14};
     style.GrabMinSize = 14;
     style.Colors[ImGuiCol_WindowBg] = {0.07f, 0.08f, 0.10f, 1};
+    style.Colors[ImGuiCol_Tab] = {0.18f, 0.20f, 0.24f, 1};
+    style.Colors[ImGuiCol_TabSelected] = {0.26f, 0.52f, 0.90f, 1};
     style.ScaleAllSizes(g_scale);
     ImGui::GetStyle() = style;
 }
@@ -390,8 +770,9 @@ void draw() {
     ImGui::End();
     ImGui::Render();
     if (g_save) command = Command::Save, g_save = false;
+    if (g_save_presets) save_presets(), g_presets_changed = g_save_presets = false;
     if (command == Command::Save) save_settings();
-    if (command == Command::Undo) undo_changes();
+    if (command == Command::Cancel) undo_changes();
     if (command != Command::None) g_unsaved = false;
 
     const float back[4] = {0.07f, 0.08f, 0.10f, 1};
@@ -431,51 +812,87 @@ ImGuiKey panel_key(DWORD key) {
     }
 }
 
-/* Returns whether we keep the key from the game. That is every key, because Enter for example skips a cutscene. The exceptions are
+/* Whether we keep the key from the game. That is every key, because Enter for example skips a cutscene. The exceptions are
  * Shift, Ctrl, Alt, Windows and combinations with Alt, and F1 to F12, with which other mods for example pause the game. */
-bool key_down(const KBDLLHOOKSTRUCT &event) {
-    ImGuiIO &io = ImGui::GetIO();
-    const DWORD key = event.vkCode;
+bool is_kept(DWORD key) {
     if ((key >= VK_LSHIFT && key <= VK_RMENU) || key == VK_LWIN || key == VK_RWIN || GetAsyncKeyState(VK_MENU) < 0) return false;
+    return key == (DWORD)g_settings.menu_key || key < VK_F1 || key > VK_F12;
+}
+
+/* What a key does in the panel */
+void press_key(DWORD key, DWORD scan_code, bool shift) {
+    ImGuiIO &io = ImGui::GetIO();
     if (key == VK_ESCAPE || key == (DWORD)g_settings.menu_key) {
         g_close = true;
-        return true;
+        return;
     }
-    if (key >= VK_F1 && key <= VK_F12) return false;
     if ((key == VK_RETURN && !io.WantTextInput) || (key == 'S' && GetAsyncKeyState(VK_CONTROL) < 0)) {
         g_save = true;
-        return true;
+        return;
     }
-    if (!io.WantTextInput) return true;
+    if (!io.WantTextInput) return;
     if (panel_key(key) != ImGuiKey_None) {
         io.AddKeyEvent(panel_key(key), true);
-        return true;
+        return;
     }
     BYTE state[256] = {};
     WCHAR text[8];
-    if (GetAsyncKeyState(VK_SHIFT) < 0) state[VK_SHIFT] = 0x80;
+    if (shift) state[VK_SHIFT] = 0x80;
     if (GetKeyState(VK_CAPITAL) & 1) state[VK_CAPITAL] = 1;
-    const int count = ToUnicodeEx(key, event.scanCode, state, text, 8, 4, GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), nullptr)));
+    const int count = ToUnicodeEx(key, scan_code, state, text, 8, 4, GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), nullptr)));
     for (int i = 0; i < count; i++)
         if (text[i] >= 32 && text[i] < 127) io.AddInputCharacterUTF16(text[i]); /* the .ini file is not Unicode */
-    return true;
 }
+
+/* The keyboard hook has a thread of its own, which does nothing else. Windows passes a key to the game when a hook does not answer
+ * in time, and later removes the hook without a message. Drawing or saving can take too long for that. So the hook only decides
+ * whether we keep a key, and sends it to the window of the panel. */
+bool g_taken[256]; /* keys that we keep from the game until they are released. Only the thread of the keyboard uses this */
 
 LRESULT CALLBACK keyboard(int code, WPARAM message, LPARAM data) {
     const KBDLLHOOKSTRUCT &event = *(const KBDLLHOOKSTRUCT *)data;
     if (code == HC_ACTION && event.vkCode < 256) {
-        if (message == WM_KEYUP || message == WM_SYSKEYUP) {
-            if (g_taken[event.vkCode]) {
-                g_taken[event.vkCode] = false;
-                if (panel_key(event.vkCode) != ImGuiKey_None) ImGui::GetIO().AddKeyEvent(panel_key(event.vkCode), false);
-                return 1;
-            }
-        } else if (g_panel_open && event.scanCode && game_has_focus() && key_down(event)) {
-            g_taken[event.vkCode] = true;
+        const bool up = message == WM_KEYUP || message == WM_SYSKEYUP, open = g_panel_open && game_has_focus();
+        bool &taken = g_taken[event.vkCode];
+        const bool keep = taken || (!up && open && event.scanCode && is_kept(event.vkCode)); /* a key that is still down after closing stays ours */
+        taken = keep && !up;
+        if (keep) {
+            if (open || up) PostMessageA(g_window, MESSAGE_KEY, event.vkCode, (LPARAM)(event.scanCode << 2 | (GetAsyncKeyState(VK_SHIFT) < 0) << 1 | up));
             return 1;
         }
     }
     return CallNextHookEx(nullptr, code, message, data);
+}
+
+DWORD WINAPI keyboard_thread(void *) {
+    HHOOK hook = nullptr;
+    MSG message;
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL); /* the game can use all processors */
+    SetTimer(nullptr, 0, 100, nullptr);
+    while (GetMessageA(&message, nullptr, 0, 0) > 0) {
+        bool any_taken = false;
+        for (const bool taken : g_taken) any_taken |= taken;
+        if (message.message == MESSAGE_HOOK && hook) UnhookWindowsHookEx(hook), hook = nullptr;
+        if (g_panel_open && !hook) hook = SetWindowsHookExA(WH_KEYBOARD_LL, keyboard, GetModuleHandleA(nullptr), 0);
+        if (!g_panel_open && !any_taken && hook) UnhookWindowsHookEx(hook), hook = nullptr;
+    }
+    return 0;
+}
+
+/* While the hook works, Windows does not know that a key is down which we keep. When it does, the hook is gone, so we set it again,
+ * and Escape closes the panel in any case. */
+void check_keyboard() {
+    static DWORD last;
+    if (!CONTROL_POINTER || !game_has_focus()) return;
+    if (GetAsyncKeyState(VK_ESCAPE) < 0) g_close = true;
+    if (GetTickCount() - last < 1000) return;
+    for (int key = VK_BACK; key <= 'Z'; key++) {
+        if (key == VK_SHIFT || key == VK_CONTROL || key == VK_MENU || key == VK_CAPITAL || GetAsyncKeyState(key) >= 0 || !is_kept((DWORD)key)) continue;
+        last = GetTickCount();
+        PostThreadMessageA(g_keyboard_thread, MESSAGE_HOOK, 0, 0);
+        log_line("The game received a key while the panel was open. We set the keyboard hook again.");
+        return;
+    }
 }
 
 LRESULT CALLBACK window_message(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
@@ -483,6 +900,12 @@ LRESULT CALLBACK window_message(HWND window, UINT message, WPARAM wparam, LPARAM
     /* On the desktop of the test, the real pointer is never above the panel. */
     if (!CONTROL_POINTER && message == WM_MOUSELEAVE) return 0;
     if (ImGui::GetCurrentContext() && ImGui_ImplWin32_WndProcHandler(window, message, wparam, lparam)) return 1;
+    if (message == MESSAGE_KEY) {
+        const DWORD key = (DWORD)wparam;
+        if (!(lparam & 1)) press_key(key, (DWORD)lparam >> 2, lparam & 2);
+        else if (panel_key(key) != ImGuiKey_None) ImGui::GetIO().AddKeyEvent(panel_key(key), false);
+        return 0;
+    }
     if (message == WM_SETCURSOR) {
         SetCursor(LoadCursorA(nullptr, (LPCSTR)IDC_ARROW));
         return 1;
@@ -530,12 +953,17 @@ RECT game_area() {
 void look_around() {
     const Surroundings here = take_surroundings();
     AcquireSRWLockShared(&g_lock);
-    const Place *place = here.found && here.distance < OUTSIDE_DISTANCE ? lights_for(&here.building, here.room) : nullptr;
-    const bool on = place ? place->lights == CHOICE_OWN : g_settings.general_enabled;
+    const Place *place = here.found && here.distance < OUTSIDE_DISTANCE ? place_for(PART_LIGHTS, "", &here.building, here.room) : nullptr;
+    const bool on = place ? place->choices[PART_LIGHTS] == CHOICE_OWN : g_settings.general_enabled;
     g_people_here = !on ? 1.0f : place ? place->strengths.people : g_settings.general.people;
     /* Typing or dragging belongs to the place in which it started. */
     /* When the game adds no lights, for example in its own menu, we keep the last place. */
-    if (here.found && (!g_panel_open || !ImGui::IsAnyItemActive())) g_here = here;
+    const bool busy = g_panel_open && ImGui::IsAnyItemActive();
+    if (here.found && !busy) g_here = here;
+    /* The tab of a cutscene stays while the panel is open, so that the player can finish the changes after its end. */
+    g_cutscene_plays = here.cutscene[0] && (!busy || !strcmp(here.cutscene, g_cutscene));
+    if (g_cutscene_plays && strcmp(here.cutscene, g_cutscene)) strcpy(g_cutscene, here.cutscene), g_show_cutscene = true;
+    if (!here.cutscene[0] && !g_panel_open) g_cutscene[0] = 0;
     ReleaseSRWLockShared(&g_lock);
 }
 
@@ -553,7 +981,8 @@ void open_panel() {
     g_close = false;
     InterlockedExchange(&g_panel_open, 1);
     release_mouse();
-    g_hook = SetWindowsHookExA(WH_KEYBOARD_LL, keyboard, GetModuleHandleA(nullptr), 0);
+    if (!g_keyboard_thread) CloseHandle(CreateThread(nullptr, 0, keyboard_thread, nullptr, 0, &g_keyboard_thread));
+    else PostThreadMessageA(g_keyboard_thread, MESSAGE_HOOK, 0, 0);
     draw();
     SetWindowPos(g_window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     if (CONTROL_POINTER) {
@@ -569,9 +998,7 @@ void close_panel() {
     if (!g_panel_open) return;
     ShowWindow(g_window, SW_HIDE);
     if (CONTROL_POINTER) ClipCursor(&g_old_clip);
-    if (g_hook) UnhookWindowsHookEx(g_hook);
-    g_hook = nullptr;
-    memset(g_taken, 0, sizeof g_taken);
+    if (g_presets_changed) save_presets(), g_presets_changed = false;
     ImGui::GetIO().ClearInputKeys();
     ImGui::GetIO().ClearInputMouse();
     InterlockedExchange(&g_panel_open, 0);
@@ -594,6 +1021,7 @@ void tick() {
         if (InterlockedExchange(&g_watch, 1)) look_around();
     }
     if (!g_panel_open) return;
+    check_keyboard();
     draw();
     /* The game hides the pointer above its own window, so we keep it inside the panel. */
     RECT area;
@@ -616,8 +1044,10 @@ extern "C" __declspec(dllexport) void panel_picture(const char *path) {
     for (int i = 0; i < 100 && g_picture; i++) Sleep(20);
 }
 extern "C" __declspec(dllexport) int panel_press(int key) {
-    KBDLLHOOKSTRUCT event = {(DWORD)key, 1, 0, 0, 0};
-    return key_down(event);
+    if (!is_kept((DWORD)key)) return 0;
+    PostMessageA(g_window, MESSAGE_KEY, (WPARAM)key, (LPARAM)(MapVirtualKeyA((UINT)key, MAPVK_VK_TO_VSC) << 2));
+    PostMessageA(g_window, MESSAGE_KEY, (WPARAM)key, 1);
+    return 1;
 }
 #endif
 

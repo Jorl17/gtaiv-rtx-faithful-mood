@@ -24,8 +24,8 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ModVersion = '1.8.0'
-$SourceUrl = 'https://github.com/Jorl17/gta4-rtx/archive/refs/tags/faithful-mood-1.0.zip' # our fork of the RTX mod
-$SourceHash = '21FF2DECEFF7D8AA215CFF67280347301E7AD2DC202010519AFF7A9A3930B7F0' # what Get-ZipHash returns for the source that we tested
+$SourceUrl = 'https://github.com/Jorl17/gta4-rtx/archive/refs/tags/faithful-mood-1.1.zip' # our fork of the RTX mod
+$SourceHash = '0D616914513A0644DB186A4AC1EF301520C94A8631EA058015A2F211094D6FBF' # what Get-ZipHash returns for the source that we tested
 $ReleasedModSize = 6910976 # bytes of a_gta4-rtx.asi in the release
 $BackupName = 'faithful-mood-backup'
 $ReleaseUrl = 'https://github.com/Jorl17/gtaiv-rtx-faithful-mood/releases/latest'

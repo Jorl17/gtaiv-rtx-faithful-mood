@@ -53,7 +53,7 @@
 //! remixfx param.fogLength = float 60.0 [0..2000] step 0.001
 //! remixfx param.fogHides = float 0.0 [0..2000] step 0.001
 //! remixfx param.fogHides.tooltip = How much of the things far away the fog of the game hides.
-//! remixfx texture.values = rgba32f size 13 2 persist
+//! remixfx texture.values = rgba32f size 15 2 persist
 //! remixfx texture.wanted = rgba16f div 2
 //! remixfx texture.colours = rgba16f div 2
 //! remixfx texture.kinds = rgba8 div 2
@@ -84,6 +84,16 @@
 //! remixfx param.skySteady.tooltip = Takes out that the denoiser follows a sky that becomes darker or brighter only slowly.
 //! remixfx param.lampMixed = float 0.0 [0..1] step 0.001
 //! remixfx param.lampMixed.tooltip = How much grey light is mixed with the light of the lamps, on wet and foggy nights.
+//! remixfx param.darkPartsRed = float 1.0 [0..20] step 0.001
+//! remixfx param.darkPartsGreen = float 1.0 [0..20] step 0.001
+//! remixfx param.darkPartsBlue = float 1.0 [0..20] step 0.001
+//! remixfx param.darkPartsBlue.tooltip = The colour that the player has chosen for the dark parts of the picture.
+//! remixfx param.brightPartsRed = float 1.0 [0..20] step 0.001
+//! remixfx param.brightPartsGreen = float 1.0 [0..20] step 0.001
+//! remixfx param.brightPartsBlue = float 1.0 [0..20] step 0.001
+//! remixfx param.brightPartsBlue.tooltip = The colour that the player has chosen for the bright parts of the picture.
+//! remixfx param.colourStrength = float 1.0 [0..3] step 0.001
+//! remixfx param.colourStrength.tooltip = 0 is black and white, 1 changes nothing.
 //! remixfx param.haze.tooltip = Haze that the visible sun puts over everything near it.
 
 // How much a surface faces up: 1 for the ground. The height of the world is negative in the normals
@@ -172,7 +182,7 @@ bool cameraStands() {
 uint2 pointCount(uint2 size) { return min(size, max(cb.imageSize / 2, uint2(1, 1))); }
 float3 withGreen(float2 redAndBlue) { return float3(redAndBlue.x, (1.0f - LUMINANCE.r * redAndBlue.x - LUMINANCE.b * redAndBlue.y) / LUMINANCE.g, redAndBlue.y); }
 static const int2 CELLS = int2(240, 135); // the parts of the picture in Paint
-static const uint USED = 11;
+static const uint USED = 13;
 static const float WRITTEN = 77.0f;
 float p(uint i) { return Values.Load(int3(i / 4, 0, 0))[i % 4]; }
 
@@ -378,6 +388,16 @@ float groundBumps(float2 uv) {
   return exp(ground * BUMPS * 0.4f * tanh(bump / 0.4f)); // a soft limit, so that borders get no bright edge
 }
 
+// The colours that the player has chosen. They also apply where the rest of the filter is off.
+float3 chosenColours(float3 shown) {
+  const float3 dark = float3(p(44), p(45), p(46)), bright = float3(p(47), p(48), p(49));
+  const float strength = p(50);
+  if (all(abs(dark - 1.0f) < 0.002f) && all(abs(bright - 1.0f) < 0.002f) && abs(strength - 1.0f) < 0.002f) return shown;
+  const float seen = brightness(max(shown, 0.0f));
+  const float part = smoothstep(log(0.02f), log(0.4f), log(seen)); // from 4 to 80 nits
+  return max(lerp(seen.xxx, shown, strength), 0.0f) * lerp(dark, bright, part);
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void main(uint2 pixel : SV_DispatchThreadID) {
@@ -559,5 +579,5 @@ void main(uint2 pixel : SV_DispatchThreadID) {
   }
   GainsOut[pixel] = float4(gain, mean);
   result = max((colour + 1e-4f) * exp(gain) - 1e-4f, 0.0f);
-  OutputColor[pixel] = float4(lerp(source.rgb, toScreen(result), p(0)), source.a);
+  OutputColor[pixel] = float4(chosenColours(lerp(source.rgb, toScreen(result), p(0))), source.a);
 }
