@@ -104,3 +104,9 @@ The installer sets these:
 | `rtx_comp\comp_settings.toml` | `gta_rmptfx_litsprite_alpha_scalar` | `0.40` |
 
 In the RTX menu, switch on DLSS with Ray Reconstruction.
+
+## Other GTA IV mods by me
+
+- [No Fake F8](https://github.com/Jorl17/gtaiv-no-fake-f8) stops the game from pressing F8 by itself while you play with a controller.
+- [Radio Volume](https://github.com/Jorl17/gtaiv-radio-volume) changes the volume of the car radio with two keys.
+- [QuickGPS, my custom fork](https://github.com/Jorl17/QuickGPS/tree/route-after-phone-call), opens a quick GPS menu when you hold a key. My version also sets a route after a phone call. The original is by [Darjjj](https://github.com/Darjjj/QuickGPS).
