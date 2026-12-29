@@ -1,0 +1,44 @@
+# Builds the compiled files from the source and publishes them with the installer as a release, for each version tag such as v1.0
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+env:
+  LLVM_MINGW: llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64
+  SLANG: slang-2026.24.2-linux-x86_64
+
+jobs:
+  release:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Get the compilers
+        run: |
+          mkdir "$RUNNER_TEMP/tools" "$RUNNER_TEMP/tools/slang"
+          cd "$RUNNER_TEMP/tools"
+          curl -sSfLO "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$LLVM_MINGW.tar.xz"
+          curl -sSfLO "https://github.com/shader-slang/slang/releases/download/v2026.24.2/$SLANG.tar.gz"
+          sha256sum --check <<END
+          7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be  $LLVM_MINGW.tar.xz
+          3f44ec49175057f46ec4391d632c0ee32088e44c84b621694f744684cf39bafc  $SLANG.tar.gz
+          END
+          tar -xf "$LLVM_MINGW.tar.xz"
+          tar -xf "$SLANG.tar.gz" -C slang
+          echo "$PWD/$LLVM_MINGW/bin" >> "$GITHUB_PATH"
+          echo "$PWD/slang/bin" >> "$GITHUB_PATH"
+
+      - name: Build and pack
+        run: ./build-release.sh
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" gtaiv-rtx-faithful-mood.zip --title "GTA IV RTX: Faithful Mood ${GITHUB_REF_NAME#v}" \
+            --notes "Download **gtaiv-rtx-faithful-mood.zip**, unpack it, close the game and double-click **Install.cmd**. The [README]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY#install) has the details."

@@ -1,0 +1,7 @@
+* text=auto
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+*.ini text eol=crlf
+*.jpg binary
+*.sh text eol=lf
+*.slang text eol=lf

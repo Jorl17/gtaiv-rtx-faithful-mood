@@ -1,0 +1,475 @@
+#usda 1.0
+(
+    customLayerData = {
+        string lightspeed_game_name = "GTAIV"
+        string lightspeed_layer_type = "replacement"
+        string lightspeed_mod_name = "0_original_streets"
+        string lightspeed_mod_notes = "Streets and pavements use the colour textures of the game. The name starts with 0, because the first mod with an entry for a material is used."
+        string lightspeed_mod_version = "1.0.0"
+    }
+    endTimeCode = 1
+    startTimeCode = 0
+    timeCodesPerSecond = 24
+    upAxis = "Z"
+)
+
+over "RootNode"
+{
+    over "Looks"
+    {
+        # ag_qw_cross
+        over "mat_9BD72E2F262ACFF8"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # bkn_dmb_pave2
+        over "mat_F7324B02CE9E4EED"
+        {
+            over "Shader"
+            {
+                custom float inputs:reflection_roughness_constant = 0.80
+            }
+        }
+
+        # bkn_dmb_roadtar2r
+        over "mat_D1D89B8498884AF1"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # dc_alleyway01
+        over "mat_45DA3D87E77C2E15"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # dc_glue_01sl_glue_01_a
+        over "mat_00A1650D25B05B1D"
+        {
+            over "Shader"
+            {
+                custom float inputs:reflection_roughness_constant = 0.80
+            }
+        }
+
+        # dc_juncsmooth01
+        over "mat_44567FFBC98F367D"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # dc_juncsmooth02
+        over "mat_DEFE78F687D96B8E"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # dc_pavement_plaincorner01
+        over "mat_E82B7323C732F7A5"
+        {
+            over "Shader"
+            {
+                custom float inputs:reflection_roughness_constant = 0.80
+            }
+        }
+
+        # dc_pavement_plaincorner02
+        over "mat_AD372A21E084F5C7"
+        {
+            over "Shader"
+            {
+                custom float inputs:reflection_roughness_constant = 0.80
+            }
+        }
+
+        # dc_pavement_plaincross01
+        over "mat_52420446D60D2B5C"
+        {
+            over "Shader"
+            {
+                custom float inputs:reflection_roughness_constant = 0.80
+            }
+        }
+
+        # dc_pavement_plainsmall01
+        over "mat_503F2E7FC7E44CD3"
+        {
+            over "Shader"
+            {
+                custom float inputs:reflection_roughness_constant = 0.80
+            }
+        }
+
+        # dc_pavement_plainvent01
+        over "mat_1C5E10FFAB7F5F31"
+        {
+            over "Shader"
+            {
+                custom float inputs:reflection_roughness_constant = 0.80
+            }
+        }
+
+        # dc_pedcross_rough01
+        over "mat_FE5E8434FF33D279"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # dc_pedcross_rufroad01
+        over "mat_59E9F1D69868C845"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # dc_pedcrossplain1
+        over "mat_BC4B45936E8F12DC"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # dc_roadsmooth02
+        over "mat_D5EC539A4D94D746"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # dc_roadsmooth02b
+        over "mat_BCB7028574395EB9"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # dc_roadsmooth02nowwhite
+        over "mat_B5B112D9E51F09D5"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # dc_roadsmooth04
+        over "mat_30E825494919F68B"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # dc_roadsmooth06_2yellow
+        over "mat_57546D9BC221BA52"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # dc_roadsmooth07_2yellow
+        over "mat_C47B3C502C6CEEB7"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # dc_roadsmooth08
+        over "mat_E52E72287946D7A0"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # dc_roadsmooth082yellow
+        over "mat_A8EB488EB5055A1C"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # dc_roadsmoothqw0
+        over "mat_536322F75FFE0836"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # dc_roadsmoothqw1
+        over "mat_1387BD5102F017DF"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # dc_roadsmoothqw1dual
+        over "mat_1E301D5EB22D7EDD"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # dc_roadsmoothqw2
+        over "mat_A657894D0130ED22"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # dc_roadsmoothqw4
+        over "mat_6CA61C39AA50093C"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # dc_roadsmoothqw5
+        over "mat_EFA0E55BCBFCB893"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # dc_roadsmoothqw6
+        over "mat_2967A030E5C4A431"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # dc_roadsmoothqw7
+        over "mat_93429FF765FA1C64"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # dc_roadsmoothqw8
+        over "mat_120FCDD39153DFD6"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # dc_roadsrough01
+        over "mat_1224FFD7882E7CE0"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # dc_roadsrough02
+        over "mat_A1AD1D5F7DB33324"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # dc_roadsrough03
+        over "mat_982CB5F2233A7B5E"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # dc_roadsroughqw1
+        over "mat_78497D1E1EF8B262"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # dc_roadsroughqw2
+        over "mat_85349E25FB0ACD7E"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # gg_road3crossing2
+        over "mat_592AAD5B433E0C52"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # ks_cobblerd02_tmp
+        over "mat_432A788CDFF4BD70"
+        {
+            over "Shader"
+            {
+                custom float inputs:reflection_roughness_constant = 0.80
+            }
+        }
+
+        # mh_new_pave01
+        over "mat_942E55B6D0787091"
+        {
+            over "Shader"
+            {
+                custom float inputs:reflection_roughness_constant = 0.80
+            }
+        }
+
+        # nj01_bustedtarmac
+        over "mat_19DC7130182BBC9F"
+        {
+            over "Shader"
+            {
+                custom asset inputs:normalmap_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_OTH_Normal.n.rtex.dds@
+                custom asset inputs:reflectionroughness_texture = @../gta4rtx/assets/wtex/roads/generic_asphalt/generic_asphalt_Roughness.r.rtex.dds@
+            }
+        }
+
+        # nj01_concretepatchy1
+        over "mat_7B4F0270F0A57B6C"
+        {
+            over "Shader"
+            {
+                custom float inputs:reflection_roughness_constant = 0.80
+            }
+        }
+
+        # nj01_sidewalk5
+        over "mat_11AEFEE6A7988AED"
+        {
+            over "Shader"
+            {
+                custom float inputs:reflection_roughness_constant = 0.80
+            }
+        }
+
+        # nj01_sidewalk5_corner
+        over "mat_A0EE8B48EB36E4E1"
+        {
+            over "Shader"
+            {
+                custom float inputs:reflection_roughness_constant = 0.80
+            }
+        }
+
+        # qe_dground
+        over "mat_39DAC2C3B8D9695A"
+        {
+            over "Shader"
+            {
+                custom float inputs:reflection_roughness_constant = 0.80
+            }
+        }
+
+        # qw_astpath2
+        over "mat_BBF7D8114F605CDA"
+        {
+            over "Shader"
+            {
+                custom float inputs:reflection_roughness_constant = 0.80
+            }
+        }
+
+        # qw_ground4
+        over "mat_1742812E33B31E2B"
+        {
+            over "Shader"
+            {
+                custom float inputs:reflection_roughness_constant = 0.80
+            }
+        }
+    }
+}

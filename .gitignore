@@ -1,0 +1,7 @@
+# What build-release.sh creates
+*.asi
+*.exe
+*.o
+*.spv
+*.zip
+/indoor-lights/LICENSE
