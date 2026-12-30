@@ -398,6 +398,28 @@ float3 chosenColours(float3 shown) {
   return max(lerp(seen.xxx, shown, strength), 0.0f) * lerp(dark, bright, part);
 }
 
+// Fog, far away and the part of sky at a place in the picture, smooth between the points
+float3 kindAt(float2 uv, uint2 points) {
+  const float2 place = uv * float2(points) - 0.5f;
+  const int2 corner = int2(floor(place));
+  const float2 part = place - float2(corner);
+  float3 sum = 0.0f;
+  for (int down = 0; down < 2; down++) for (int across = 0; across < 2; across++) {
+    const float2 weight = lerp(1.0f - part, part, float2(across, down));
+    sum += weight.x * weight.y * Kinds.Load(int3(clamp(corner + int2(across, down), int2(0, 0), int2(points) - 1), 0)).xyz;
+  }
+  return sum;
+}
+
+// How much a point of the area counts for a pixel at another distance. Something near us and the water far behind it can be
+// equally bright, and without this the water would get a dark band around everything that stands in front of it.
+// Next to the sky every point counts, because the distance is too coarse for cables.
+float sameDistance(float3 here, float3 there) {
+  const float differs = abs(here.x - there.x) + abs(here.y - there.y);
+  const float besideSky = smoothstep(0.0f, 0.02f, max(here.z, there.z));
+  return lerp(max(exp(-8.0f * differs), 0.01f), 1.0f, besideSky);
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void main(uint2 pixel : SV_DispatchThreadID) {
@@ -423,6 +445,7 @@ void main(uint2 pixel : SV_DispatchThreadID) {
   float bars = 0.0f, objects = 0.0f, objectsChange = 0.0f, everything = 0.0f; // how much of the area is a mixture, and the change of the objects in it
   float3 seenColour = 1e-4f, ownColour = 1e-4f; // of the surfaces: as we see them, and without light
   const float ground = Kinds.Load(int3(clamp(int2(uv * float2(points)), int2(0, 0), int2(points) - 1), 0)).w;
+  const float3 kindHere = kindAt(uv, points);
   for (int i = 0; i < SAMPLES; i++) {
     const float2 there = uv + CIRCLE[i].xy * AREA * float2(cb.invImageSize.x / cb.invImageSize.y, 1.0f);
     const int2 at = clamp(int2(there * float2(points)), int2(2, 2), int2(points) - 3);
@@ -433,11 +456,12 @@ void main(uint2 pixel : SV_DispatchThreadID) {
     bars += CIRCLE[i].z * 4.0f * kindThere.z * (1.0f - kindThere.z);
     if (!isSky) { const float part = CIRCLE[i].z * (1.02f - kindThere.z); objects += part; objectsChange += part * wanted.x; }
     everything += CIRCLE[i].z;
-    const float counts = isSky ? 0.0f : mixed ? 0.01f : 1.0f;
+    const float near = sameDistance(kindHere, kindThere.xyz);
+    const float counts = near * (isSky ? 0.0f : mixed ? 0.01f : 1.0f);
     const float3 ownThere = withGreen(coloursThere.zw);
     const float trusted = counts * lerp(1.0f, trust(ownThere), ground);
     const float3 surfacesSeen = trusted * withGreen(coloursThere.xy), surfacesOwn = trusted * ownThere;
-    const float weight = (mixed ? (isSky ? 0.3f : 0.01f) : 1.0f) * CIRCLE[i].z * exp(-0.8f * abs(value - own));
+    const float weight = (mixed ? (isSky ? 0.3f : 0.01f) : 1.0f) * CIRCLE[i].z * near * exp(-0.8f * abs(value - own));
     far += weight * kindThere.y;
     fog += weight * fogThere; fogWithValue += weight * fogThere * value;
     seenColour += surfacesSeen;
