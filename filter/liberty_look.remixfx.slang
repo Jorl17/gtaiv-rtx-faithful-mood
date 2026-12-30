@@ -195,9 +195,13 @@ static const uint PEOPLE_BEHIND_WINDOWS = 51; // the number of the parameter
 static const float WRITTEN = 77.0f;
 float p(uint i) { return Values.Load(int3(i / 4, 0, 0))[i % 4]; }
 
+// At night the full contrast makes the surroundings of a lamp nearly black, so then we use a part of it. The brightness of the sky in
+// the table says how dark the hour is: about 1 at sunset, and 0.03 at night.
+static const float AT_NIGHT = 0.75f;
+float contrastPart() { return lerp(AT_NIGHT, 1.0f, smoothstep(log(0.05f), log(0.5f), log(max(p(10), 1e-6f)))); }
 // Surfaces: the light gets the contrast of the game. Very bright light, such as lamps and reflections, stays as it is.
 float surfaceChange(float level) {
-  return min(log(p(2)) + (p(1) - 1.0f) * level, 0.0f) * p(3) * (1.0f - 0.8f * smoothstep(log(p(11)), log(p(11) * 6.0f), level));
+  return min(log(p(2)) + (p(1) - 1.0f) * level, 0.0f) * p(3) * contrastPart() * (1.0f - 0.8f * smoothstep(log(p(11)), log(p(11) * 6.0f), level));
 }
 // The sky: its usual brightness comes from the table of the game
 // The table has the brightness before the exposure, because the exposure is different in each place.
