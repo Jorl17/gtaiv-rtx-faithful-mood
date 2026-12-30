@@ -96,8 +96,6 @@
 //! remixfx param.brightPartsBlue.tooltip = The colour that the player has chosen for the bright parts of the picture.
 //! remixfx param.colourStrength = float 1.0 [0..3] step 0.001
 //! remixfx param.colourStrength.tooltip = 0 is black and white, 1 changes nothing.
-//! remixfx param.peopleBehindWindows = float 0.0 [0..1] step 1
-//! remixfx param.peopleBehindWindows.tooltip = 1 keeps people behind reflecting windows free of dark shapes. It also changes what is behind smoke and steam. 0 is off.
 //! remixfx param.haze.tooltip = Haze that the visible sun puts over everything near it.
 
 // How much a surface faces up: 1 for the ground. The height of the world is negative in the normals
@@ -120,7 +118,7 @@ layout(binding = 1) RWTexture2D<float4> OutputColor;
 [[vk::binding(3)]] Texture2D<float2> Motion; // from this frame to the one before, in points of the depth picture
 [[vk::binding(4)]] Texture2D<uint> PackedNormal; // in the world, as two signed 16-bit numbers
 [[vk::binding(5)]] Texture2D<float4> Albedo;
-[[vk::binding(7)]] Texture2D<uint> SurfaceFlags; // 4 for everything that we see through glass or water
+[[vk::binding(9)]] Texture2D<float> RayWidth; // at the surface
 [[vk::binding(11)]] RWTexture1D<float> Exposure;
 struct RemixFxFrameData { // without the fields at the end
   float4x4 worldToView;
@@ -169,13 +167,25 @@ float3 toScreen(float3 c) { const float b = max(dot(c, LUMINANCE), 1e-7f); retur
 [[vk::binding(48 + REMIXFX_TEX_colours)]] RWTexture2D<float4> ColoursOut;
 [[vk::binding(32 + REMIXFX_TEX_kinds)]] Texture2D<float4> Kinds;     // fog, far away, the part of sky, and whether it is ground
 [[vk::binding(48 + REMIXFX_TEX_kinds)]] RWTexture2D<float4> KindsOut;
-[[vk::binding(32 + REMIXFX_TEX_glass)]] Texture2D<float4> Glass;     // how much of it does not show its paint: behind glass, smoke or mist, and on the ground
+[[vk::binding(32 + REMIXFX_TEX_glass)]] Texture2D<float4> Glass;     // how much of it does not show its paint: behind glass, and on the ground
 [[vk::binding(48 + REMIXFX_TEX_glass)]] RWTexture2D<float4> GlassOut;
 [[vk::binding(32 + REMIXFX_TEX_usual)]] Texture2D<float4> Usual;     // the change and the light that each brightness has in each part of the picture, and how often it is there
 [[vk::binding(48 + REMIXFX_TEX_usual)]] RWTexture2D<float4> UsualOut;
 [[vk::binding(32 + REMIXFX_TEX_around)]] Texture2D<float4> Around;   // the same with the parts around it
 [[vk::binding(48 + REMIXFX_TEX_around)]] RWTexture2D<float4> AroundOut;
 [[vk::binding(48 + REMIXFX_TEX_gains)]] RWTexture2D<float4> GainsOut; // how much we changed each pixel, as a logarithm, and the mean of its own brightness over the last frames
+// The width of a ray grows with the distance. In RTX Remix it starts again at zero where the ray passes through a window, but not in
+// smoke, mist or steam. So where the ray is much too narrow for its distance, we see the surface through glass. The same is true for a
+// surface that we see as a reflection, for example in shiny car paint.
+bool behindGlass(int2 at, int2 size, float depth) {
+  const float2 screen = (float2(at) + 0.5f) / float2(size) * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f);
+  const float4 towards = mul(remixFxFrame.projectionToView, float4(screen, 0.5f, 1.0f));
+  const float4 middle = mul(remixFxFrame.projectionToView, float4(0.0f, 0.0f, 0.5f, 1.0f));
+  const float4 above = mul(remixFxFrame.projectionToView, float4(0.0f, 2.0f / float(size.y), 0.5f, 1.0f)); // one point higher
+  const float pointAngle = abs(above.y / above.w - middle.y / middle.w) / abs(middle.z / middle.w);
+  const float away = depth * length(towards.xyz) / max(abs(towards.z), 0.000001f);
+  return RayWidth.Load(int3(at, 0)) < 0.25f * away * pointAngle; // without glass the factor is 0.47
+}
 bool cameraStands() {
   float most = 0.0f;
   for (int row = 0; row < 4; row++) {
@@ -191,7 +201,6 @@ static const int2 PARTS = int2(60, 34); // of the picture, in Usual and Around. 
 static const int LEVELS = 12;
 static const float DARKEST = -7.0f, LEVEL = 0.8f; // as logarithms
 static const uint USED = 13;
-static const uint PEOPLE_BEHIND_WINDOWS = 51; // the number of the parameter
 static const float WRITTEN = 77.0f;
 float p(uint i) { return Values.Load(int3(i / 4, 0, 0))[i % 4]; }
 
@@ -293,7 +302,6 @@ void prepare(uint2 number : SV_DispatchThreadID) {
   const float2 shift = (shifted.xy / shifted.w - steady.xy / steady.w) * float2(0.5f, -0.5f) * float2(size); // in points
   float3 colourSum = 0.0f, seenSum = 0.0f;
   float distanceSum = 0.0f, surfaces = 0.0f, skies = 0.0f, covered = 0.0f;
-  const bool peopleBehindWindows = remixFxParams.values[PEOPLE_BEHIND_WINDOWS / 4][PEOPLE_BEHIND_WINDOWS % 4] > 0.5f; // our mod does not send this one, so it comes from the top of this file
   for (int down = -2; down <= 2; down++) for (int across = -2; across <= 2; across++) {
     const int2 there = clamp(at + int2(across, down), int2(0, 0), int2(size) - 1);
     const float2 from = max(2.6f - abs(float2(across, down) - shift), 0.0f);
@@ -301,7 +309,7 @@ void prepare(uint2 number : SV_DispatchThreadID) {
     if (away > SKY_DEPTH) { skies += weight; continue; }
     surfaces += weight;
     distanceSum += weight * away;
-    if (peopleBehindWindows && (SurfaceFlags.Load(int3(there, 0)) & 4u) != 0u) covered += weight;
+    if (behindGlass(there, int2(size), away)) covered += weight;
     colourSum += weight * Albedo.Load(int3(there, 0)).rgb;
     seenSum += weight * max(InputColor.SampleLevel((float2(there) + 0.5f) / float2(size), 0.0f).rgb, 0.0f);
   }
@@ -334,9 +342,9 @@ void prepare(uint2 number : SV_DispatchThreadID) {
   KindsOut[number] = float4(fogThere, smoothstep(50.0f, 160.0f, depth), skies / (skies + surfaces), ground);
 }
 
-// Glass, smoke and mist add light in front of a surface, but RTX gives us the paint behind them as if nothing were there. When a
-// window reflects the sky, the paint of a person behind it would leave a dark shape. So there we do not use the paint at all: such a
-// point gets the change that points of the same brightness around it get. Behind smoke this is the change of the same wall or road.
+// Glass reflects light in front of a surface, but RTX gives us the paint behind it as if nothing were there. When a window reflects
+// the sky, the paint of a person behind it would leave a dark shape. So there we do not use the paint at all: such a point gets the
+// change that points of the same brightness around it get. The ground gets its change in the same way.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void collect(uint2 number : SV_DispatchThreadID) {
@@ -353,8 +361,7 @@ void collect(uint2 number : SV_DispatchThreadID) {
     const float4 there = Wanted.Load(at);
     const float near = max(1.0f - abs((there.w - DARKEST) / LEVEL - float(step)), 0.0f);
     if (near <= 0.0f) continue;
-    // What is behind glass or smoke itself hardly counts, but it does where there is nothing else
-    sums += near * lerp(1.0f, 1.0f, saturate(Glass.Load(at).x * 4.0f)) * float4(there.x, there.y, 1.0f, 0.0f);
+    sums += near * float4(there.x, there.y, 1.0f, 0.0f);
   }
   UsualOut[number] = sums / 64.0f;
 }
@@ -449,7 +456,7 @@ float3 kindAt(float2 uv, uint2 points) {
   return sum;
 }
 
-// How much of a place in the picture does not show its paint, because it is on the ground, or behind glass or smoke, smooth between the points
+// How much of a place in the picture does not show its paint, because it is on the ground or behind glass, smooth between the points
 float glassAt(float2 uv, uint2 points) {
   const float2 place = uv * float2(points) - 0.5f;
   const int2 corner = int2(floor(place));
