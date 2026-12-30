@@ -262,12 +262,15 @@ void fade(uint2 id : SV_DispatchThreadID) {
     count += 1.0f;
     total += log(brightness(toLight(max(InputColor.SampleLevel(there, 0.0f).rgb, 0.0f))));
   }
-  // How far it is from the usual brightness. A few points at the edge of the sky change from frame to frame, so we smooth it a little
-  const bool seen = count > 6.0f;
+  // How far it is from the usual brightness. Between houses only a few points show the sky, and their number changes with every
+  // movement of the camera. So we remember the value and move it slowly, the fewer points the slower. Without any sky it stays.
+  // Only after a cut to another place the sky counts at once.
   const float usual = log(max(ValuesOut[uint2(2, 0)].z, 1e-6f) * exposure()); // skyMiddle, the brightness of the table
-  const float late = total / max(count, 1.0f) - usual;
-  const float smoothed = valid && state.w > 0.5f && seen ? lerp(state.z, late, 1.0f - exp(-passed / 0.6f)) : late;
-  ValuesOut[uint2(USED, 0)] = float4(cb.timeSeconds, WRITTEN, smoothed, seen ? 1.0f : 0.0f);
+  const float late = clamp(total / max(count, 1.0f) - usual, -1.5f, 1.5f);
+  const bool isNew = !valid || cb.timeSeconds - lastCut < 1.0f;
+  const float remembered = valid && abs(state.z) <= 1.5f ? state.z : 0.0f; // false for a value that is no number
+  const float smoothed = isNew && count > 20.0f ? late : lerp(remembered, late, (1.0f - exp(-min(passed, 0.1f) / 1.2f)) * saturate(count / 40.0f));
+  ValuesOut[uint2(USED, 0)] = float4(cb.timeSeconds, WRITTEN, smoothed, 1.0f);
 }
 
 [shader("compute")]
