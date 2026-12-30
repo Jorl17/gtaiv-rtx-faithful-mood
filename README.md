@@ -102,6 +102,7 @@ The installer sets these:
 | `rtx_comp\comp_settings.toml` | `timecycle_use_remix_atmos_system` | `false` |
 | `rtx_comp\comp_settings.toml` | `timecycle_skylight_max_offset_bad_weather` | `0.00` |
 | `rtx_comp\comp_settings.toml` | `gta_rmptfx_litsprite_alpha_scalar` | `0.40` |
+| `rtx_comp\comp_settings.toml` | `gta_rmptfx_litsprite_unlit` | `false` |
 
 In the RTX menu, switch on DLSS with Ray Reconstruction.
 
