@@ -57,13 +57,15 @@
 //! remixfx texture.wanted = rgba16f div 2
 //! remixfx texture.colours = rgba16f div 2
 //! remixfx texture.kinds = rgba8 div 2
-//! remixfx texture.paint = rgba16f size 240 135
-//! remixfx texture.paintcount = rgba16f size 240 135
+//! remixfx texture.glass = rgba8 div 2
+//! remixfx texture.usual = rgba16f size 720 34
+//! remixfx texture.around = rgba16f size 720 34
 //! remixfx texture.gains = rgba16f div 1 persist
 //! remixfx pass.fade = entry fade once write values
-//! remixfx pass.cover = entry cover over paint write paint write paintcount
-//! remixfx pass.prepare = entry prepare over wanted read values read paint read paintcount write wanted write colours write kinds
-//! remixfx pass.main = entry main over output read values read wanted read colours read kinds write output write gains
+//! remixfx pass.prepare = entry prepare over wanted read values write wanted write colours write kinds write glass
+//! remixfx pass.collect = entry collect over usual read wanted read kinds read glass write usual
+//! remixfx pass.spread = entry spread over around read usual write around
+//! remixfx pass.main = entry main over output read values read wanted read colours read kinds read glass read around write output write gains
 //! remixfx param.thick = float 0.0 [0..1] step 0.001
 //! remixfx param.thick.tooltip = 1 in thick fog, where things far away change like the sky.
 //! remixfx param.skyRed = float 1.0 [0..5] step 0.001
@@ -94,6 +96,8 @@
 //! remixfx param.brightPartsBlue.tooltip = The colour that the player has chosen for the bright parts of the picture.
 //! remixfx param.colourStrength = float 1.0 [0..3] step 0.001
 //! remixfx param.colourStrength.tooltip = 0 is black and white, 1 changes nothing.
+//! remixfx param.peopleBehindWindows = float 0.0 [0..1] step 1
+//! remixfx param.peopleBehindWindows.tooltip = 1 keeps people behind reflecting windows free of dark shapes. It also changes what is behind smoke and steam. 0 is off.
 //! remixfx param.haze.tooltip = Haze that the visible sun puts over everything near it.
 
 // How much a surface faces up: 1 for the ground. The height of the world is negative in the normals
@@ -165,10 +169,12 @@ float3 toScreen(float3 c) { const float b = max(dot(c, LUMINANCE), 1e-7f); retur
 [[vk::binding(48 + REMIXFX_TEX_colours)]] RWTexture2D<float4> ColoursOut;
 [[vk::binding(32 + REMIXFX_TEX_kinds)]] Texture2D<float4> Kinds;     // fog, far away, the part of sky, and whether it is ground
 [[vk::binding(48 + REMIXFX_TEX_kinds)]] RWTexture2D<float4> KindsOut;
-[[vk::binding(32 + REMIXFX_TEX_paint)]] Texture2D<float4> Paint;     // for each part of the picture: the mean brightness of the paint and of the picture, of the paint squared, and of both together
-[[vk::binding(48 + REMIXFX_TEX_paint)]] RWTexture2D<float4> PaintOut;
-[[vk::binding(32 + REMIXFX_TEX_paintcount)]] Texture2D<float4> PaintCount; // how many points count, and how many of them are very dark
-[[vk::binding(48 + REMIXFX_TEX_paintcount)]] RWTexture2D<float4> PaintCountOut;
+[[vk::binding(32 + REMIXFX_TEX_glass)]] Texture2D<float4> Glass;     // how much of it does not show its paint: behind glass, smoke or mist, and on the ground
+[[vk::binding(48 + REMIXFX_TEX_glass)]] RWTexture2D<float4> GlassOut;
+[[vk::binding(32 + REMIXFX_TEX_usual)]] Texture2D<float4> Usual;     // the change and the light that each brightness has in each part of the picture, and how often it is there
+[[vk::binding(48 + REMIXFX_TEX_usual)]] RWTexture2D<float4> UsualOut;
+[[vk::binding(32 + REMIXFX_TEX_around)]] Texture2D<float4> Around;   // the same with the parts around it
+[[vk::binding(48 + REMIXFX_TEX_around)]] RWTexture2D<float4> AroundOut;
 [[vk::binding(48 + REMIXFX_TEX_gains)]] RWTexture2D<float4> GainsOut; // how much we changed each pixel, as a logarithm, and the mean of its own brightness over the last frames
 bool cameraStands() {
   float most = 0.0f;
@@ -181,8 +187,11 @@ bool cameraStands() {
 // The points are those of the depth picture, or fewer when it is larger than our textures
 uint2 pointCount(uint2 size) { return min(size, max(cb.imageSize / 2, uint2(1, 1))); }
 float3 withGreen(float2 redAndBlue) { return float3(redAndBlue.x, (1.0f - LUMINANCE.r * redAndBlue.x - LUMINANCE.b * redAndBlue.y) / LUMINANCE.g, redAndBlue.y); }
-static const int2 CELLS = int2(240, 135); // the parts of the picture in Paint
+static const int2 PARTS = int2(60, 34); // of the picture, in Usual and Around. They are there once for each step of the brightness, side by side
+static const int LEVELS = 12;
+static const float DARKEST = -7.0f, LEVEL = 0.8f; // as logarithms
 static const uint USED = 13;
+static const uint PEOPLE_BEHIND_WINDOWS = 51; // the number of the parameter
 static const float WRITTEN = 77.0f;
 float p(uint i) { return Values.Load(int3(i / 4, 0, 0))[i % 4]; }
 
@@ -261,49 +270,6 @@ void fade(uint2 id : SV_DispatchThreadID) {
   ValuesOut[uint2(USED, 0)] = float4(cb.timeSeconds, WRITTEN, smoothed, seen ? 1.0f : 0.0f);
 }
 
-// We see people in a car through its windows, and RTX gives us their paint, distance and direction as if there were no glass. When
-// the window reflects the sky, the picture shows only the reflection. To find such places we compare the paint with the picture.
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void cover(uint2 number : SV_DispatchThreadID) {
-  if (any(int2(number) >= CELLS)) return;
-  uint2 size;
-  Albedo.GetDimensions(size.x, size.y);
-  float4 sums = 0.0f;
-  float2 count = 0.0f;
-  for (int down = 0; down < 6; down++) for (int across = 0; across < 6; across++) {
-    const float2 uv = (float2(number) + (float2(across, down) + 0.5f) / 6.0f) / float2(CELLS);
-    const int3 at = int3(int2(uv * float2(size)), 0);
-    if (abs(LinearDepth.Load(at)) > SKY_DEPTH || (SurfaceFlags.Load(at) & 4u) == 0u) continue;
-    const float paint = log(max(brightness(Albedo.Load(at).rgb), 0.015f)), seen = log(brightness(toLight(max(InputColor.SampleLevel(uv, 0.0f).rgb, 0.0f))));
-    sums += float4(paint, seen, paint * paint, paint * seen);
-    count += float2(1.0f, paint < -3.0f ? 1.0f : 0.0f);
-  }
-  PaintOut[number] = sums / 36.0f;
-  PaintCountOut[number] = float4(count / 36.0f, 0.0f, 0.0f);
-}
-
-// 1 where a reflection covers what is behind the glass: the paint has large differences there, and the picture shows none of them
-float covered(float2 uv) {
-  const float2 middle = uv * float2(CELLS) - 0.5f;
-  const int2 nearest = int2(floor(middle + 0.5f));
-  float4 sums = 0.0f;
-  float2 count = 0.0f;
-  for (int v = -5; v <= 5; v++) for (int u = -5; u <= 5; u++) {
-    const int2 at = nearest + int2(u, v);
-    if (any(at < 0) || any(at >= CELLS)) continue;
-    const float2 from = max(1.0f - abs(float2(at) - middle) / 5.5f, 0.0f);
-    sums += from.x * from.y * Paint.Load(int3(at, 0));
-    count += from.x * from.y * PaintCount.Load(int3(at, 0)).xy;
-  }
-  if (count.x < 0.3f) return 0.0f;
-  sums /= count.x;
-  const float paintSpread = sums.z - sums.x * sums.x, together = sums.w - sums.x * sums.y;
-  const float follows = together / max(paintSpread, 0.01f); // 1 for a surface without glass
-  // The inside of a car always has very dark parts. The ground under water has not, and water already looks right.
-  return smoothstep(0.03f, 0.12f, count.y / count.x) * smoothstep(0.15f, 0.40f, paintSpread) * (1.0f - smoothstep(0.30f, 0.60f, follows));
-}
-
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void prepare(uint2 number : SV_DispatchThreadID) {
@@ -319,7 +285,8 @@ void prepare(uint2 number : SV_DispatchThreadID) {
   const float4 shifted = mul(remixFxFrame.viewToProjectionJittered, ahead), steady = mul(remixFxFrame.viewToProjection, ahead);
   const float2 shift = (shifted.xy / shifted.w - steady.xy / steady.w) * float2(0.5f, -0.5f) * float2(size); // in points
   float3 colourSum = 0.0f, seenSum = 0.0f;
-  float distanceSum = 0.0f, surfaces = 0.0f, skies = 0.0f;
+  float distanceSum = 0.0f, surfaces = 0.0f, skies = 0.0f, covered = 0.0f;
+  const bool peopleBehindWindows = remixFxParams.values[PEOPLE_BEHIND_WINDOWS / 4][PEOPLE_BEHIND_WINDOWS % 4] > 0.5f; // our mod does not send this one, so it comes from the top of this file
   for (int down = -2; down <= 2; down++) for (int across = -2; across <= 2; across++) {
     const int2 there = clamp(at + int2(across, down), int2(0, 0), int2(size) - 1);
     const float2 from = max(2.6f - abs(float2(across, down) - shift), 0.0f);
@@ -327,6 +294,7 @@ void prepare(uint2 number : SV_DispatchThreadID) {
     if (away > SKY_DEPTH) { skies += weight; continue; }
     surfaces += weight;
     distanceSum += weight * away;
+    if (peopleBehindWindows && (SurfaceFlags.Load(int3(there, 0)) & 4u) != 0u) covered += weight;
     colourSum += weight * Albedo.Load(int3(there, 0)).rgb;
     seenSum += weight * max(InputColor.SampleLevel((float2(there) + 0.5f) / float2(size), 0.0f).rgb, 0.0f);
   }
@@ -340,10 +308,7 @@ void prepare(uint2 number : SV_DispatchThreadID) {
     const float3 seen = toLight(seenSum / surfaces);
     const float all = brightness(seen);
     const float haze = min(p(22) * exposure() * (1.0f - exp(-max(depth - 30.0f, 0.0f) / 300.0f)), all * 0.95f);
-    // Behind a reflecting window everything counts as dark and grey, like the seats
-    const float glass = (SurfaceFlags.Load(int3(at, 0)) & 4u) == 0u ? 0.0f : (1.0f - smoothstep(70.0f, 110.0f, abs(LinearDepth.Load(int3(at, 0))))) * covered((float2(at) + 0.5f) / float2(size)); // far away we only see water like this
-    float3 surfaceColour = colourSum / surfaces;
-    surfaceColour = lerp(surfaceColour, min(surfaceColour, 0.03f), glass);
+    const float3 surfaceColour = colourSum / surfaces;
     const float rest = all - haze, lightThere = log(rest / max(brightness(surfaceColour), 0.03f)) + p(25) * 0.5f * log(max(brightness(surfaceColour), 0.03f) / 0.08f); // wet ground reflects the sky, whatever its own colour is
     const float after = haze * p(23) / max(p(22) * exposure(), 1e-4f) + rest * exp(surfaceChange(lightThere + tooOpen()) + tooOpen() + surfaceStrength(lightThere));
     // In thick fog we mostly see the mist in front of a surface, whatever the colour of the surface is. The ray-traced mist already
@@ -355,8 +320,74 @@ void prepare(uint2 number : SV_DispatchThreadID) {
   }
   WantedOut[number] = float4(wanted, value);
   ColoursOut[number] = float4(surfaceSeen.rb, surfaceOwn.rb);
-  KindsOut[number] = float4(fogThere, smoothstep(50.0f, 160.0f, depth), skies / (skies + surfaces),
-    isSky ? 0.0f : smoothstep(0.70f, 0.90f, 0.2f * (facesUp(at) + facesUp(at + int2(2, 0)) + facesUp(at - int2(2, 0)) + facesUp(at + int2(0, 2)) + facesUp(at - int2(0, 2)))));
+  const float ground = isSky ? 0.0f : smoothstep(0.70f, 0.90f, 0.2f * (facesUp(at) + facesUp(at + int2(2, 0)) + facesUp(at - int2(2, 0)) + facesUp(at + int2(0, 2)) + facesUp(at - int2(0, 2))));
+  // The ground reflects the sky and the lamps, most of all when it is wet, and a dark stain on it reflects as much as the rest. With
+  // its paint, the stain would seem to be in stronger light and would become a white patch
+  GlassOut[number] = isSky ? 0.0f : max(covered / max(surfaces, 0.001f), ground);
+  KindsOut[number] = float4(fogThere, smoothstep(50.0f, 160.0f, depth), skies / (skies + surfaces), ground);
+}
+
+// Glass, smoke and mist add light in front of a surface, but RTX gives us the paint behind them as if nothing were there. When a
+// window reflects the sky, the paint of a person behind it would leave a dark shape. So there we do not use the paint at all: such a
+// point gets the change that points of the same brightness around it get. Behind smoke this is the change of the same wall or road.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void collect(uint2 number : SV_DispatchThreadID) {
+  const int2 part = int2(number.x % PARTS.x, number.y);
+  const int step = int(number.x) / PARTS.x;
+  if (step >= LEVELS || part.y >= PARTS.y) return;
+  uint2 size;
+  Albedo.GetDimensions(size.x, size.y);
+  const uint2 points = pointCount(size);
+  float4 sums = 0.0f;
+  for (int down = 0; down < 8; down++) for (int across = 0; across < 8; across++) {
+    const int3 at = int3(int2((float2(part) + (float2(across, down) + 0.5f) / 8.0f) / float2(PARTS) * float2(points)), 0);
+    if (Kinds.Load(at).z > 0.02f) continue; // the sky
+    const float4 there = Wanted.Load(at);
+    const float near = max(1.0f - abs((there.w - DARKEST) / LEVEL - float(step)), 0.0f);
+    if (near <= 0.0f) continue;
+    // What is behind glass or smoke itself hardly counts, but it does where there is nothing else
+    sums += near * lerp(1.0f, 1.0f, saturate(Glass.Load(at).x * 4.0f)) * float4(there.x, there.y, 1.0f, 0.0f);
+  }
+  UsualOut[number] = sums / 64.0f;
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void spread(uint2 number : SV_DispatchThreadID) {
+  const int2 part = int2(number.x % PARTS.x, number.y);
+  const int step = int(number.x) / PARTS.x;
+  if (step >= LEVELS || part.y >= PARTS.y) return;
+  float4 sums = 0.0f;
+  for (int other = max(step - 2, 0); other <= min(step + 2, LEVELS - 1); other++) {
+    const int apart = abs(other - step);
+    const float similar = apart == 0 ? 1.0f : apart == 1 ? 0.05f : 0.002f;
+    for (int v = -10; v <= 10; v++) for (int u = -10; u <= 10; u++) {
+      const int2 at = part + int2(u, v);
+      if (any(at < 0) || any(at >= PARTS)) continue;
+      const float away = float(u * u + v * v);
+      sums += similar * (exp(-away / 8.0f) + 0.01f * exp(-away / 60.0f)) * Usual.Load(int3(at.x + other * PARTS.x, at.y, 0));
+    }
+  }
+  AroundOut[number] = float4(sums.xy / max(sums.z, 0.0000001f), sums.z, 0.0f);
+}
+
+// The change and the light of this brightness in this part of the picture, and in z whether we know them
+float3 usualFor(float2 uv, float level) {
+  const float2 place = uv * float2(PARTS) - 0.5f;
+  const int2 corner = int2(floor(place));
+  const float2 part = place - float2(corner);
+  const float height = clamp((level - DARKEST) / LEVEL, 0.0f, float(LEVELS) - 1.001f);
+  const int below = int(height);
+  float3 sum = 0.0f;
+  for (int up = 0; up < 2; up++) for (int down = 0; down < 2; down++) for (int across = 0; across < 2; across++) {
+    const float2 weight = lerp(1.0f - part, part, float2(across, down));
+    const int2 at = clamp(corner + int2(across, down), int2(0, 0), PARTS - 1);
+    const float4 there = Around.Load(int3(at.x + (below + up) * PARTS.x, at.y, 0));
+    const float counts = weight.x * weight.y * (up == 1 ? height - float(below) : 1.0f - (height - float(below))) * (there.z > 0.00001f ? 1.0f : 0.0f);
+    sum += counts * float3(there.xy, 1.0f);
+  }
+  return float3(sum.xy / max(sum.z, 0.0001f), saturate(sum.z * 2.0f));
 }
 
 // Grey surfaces show the colour of the light best. White light that a wet yellow line reflects would seem to be blue light, so
@@ -411,6 +442,19 @@ float3 kindAt(float2 uv, uint2 points) {
   return sum;
 }
 
+// How much of a place in the picture does not show its paint, because it is on the ground, or behind glass or smoke, smooth between the points
+float glassAt(float2 uv, uint2 points) {
+  const float2 place = uv * float2(points) - 0.5f;
+  const int2 corner = int2(floor(place));
+  const float2 part = place - float2(corner);
+  float sum = 0.0f;
+  for (int down = 0; down < 2; down++) for (int across = 0; across < 2; across++) {
+    const float2 weight = lerp(1.0f - part, part, float2(across, down));
+    sum += weight.x * weight.y * Glass.Load(int3(clamp(corner + int2(across, down), int2(0, 0), int2(points) - 1), 0)).x;
+  }
+  return sum;
+}
+
 // How much a point of the area counts for a pixel at another distance. Something near us and the water far behind it can be
 // equally bright, and without this the water would get a dark band around everything that stands in front of it.
 // Next to the sky every point counts, because the distance is too coarse for cables.
@@ -446,6 +490,8 @@ void main(uint2 pixel : SV_DispatchThreadID) {
   float3 seenColour = 1e-4f, ownColour = 1e-4f; // of the surfaces: as we see them, and without light
   const float ground = Kinds.Load(int3(clamp(int2(uv * float2(points)), int2(0, 0), int2(points) - 1), 0)).w;
   const float3 kindHere = kindAt(uv, points);
+  const float glass = glassAt(uv, points) * (1.0f - smoothstep(0.0f, 0.02f, kindHere.z));
+  const float3 usual = glass > 0.001f ? usualFor(uv, own) : 0.0f;
   for (int i = 0; i < SAMPLES; i++) {
     const float2 there = uv + CIRCLE[i].xy * AREA * float2(cb.invImageSize.x / cb.invImageSize.y, 1.0f);
     const int2 at = clamp(int2(there * float2(points)), int2(2, 2), int2(points) - 3);
@@ -456,7 +502,8 @@ void main(uint2 pixel : SV_DispatchThreadID) {
     bars += CIRCLE[i].z * 4.0f * kindThere.z * (1.0f - kindThere.z);
     if (!isSky) { const float part = CIRCLE[i].z * (1.02f - kindThere.z); objects += part; objectsChange += part * wanted.x; }
     everything += CIRCLE[i].z;
-    const float near = sameDistance(kindHere, kindThere.xyz);
+    // The two sides of the edge of a window do not mix
+    const float near = sameDistance(kindHere, kindThere.xyz) * max(1.0f - abs(glass - Glass.Load(int3(at, 0)).x), 0.01f);
     const float counts = near * (isSky ? 0.0f : mixed ? 0.01f : 1.0f);
     const float3 ownThere = withGreen(coloursThere.zw);
     const float trusted = counts * lerp(1.0f, trust(ownThere), ground);
@@ -494,6 +541,7 @@ void main(uint2 pixel : SV_DispatchThreadID) {
   const float from = clamp(log(brightness(toLight(max(around * 0.2f, 0.0f)))) - x, -3.0f, 3.0f);
   // More contrast in the smallest detail would make cables wider, because their half covered edge pixels would become dark
   float change = y.x + clamp(slope.x, -0.75f, 0.9f * (1.0f - saturate(y.z * 3.0f))) * from;
+  change = lerp(change, usual.x, glass * usual.z);
   // In the sky only the sky counts, so that cables and cranes leave no trace around them. A thin object stays as much darker
   // than the sky as it is in the ray-traced picture.
   if (skySum > 0.0001f) change = lerp(skyChange(skyMean / skySum), change, solid);
@@ -508,7 +556,7 @@ void main(uint2 pixel : SV_DispatchThreadID) {
   const float limit = highest(own) - own;
   const float limited = -log(exp(-4.0f * clamp(change, -9.0f, 9.0f)) + exp(-4.0f * clamp(limit, -9.0f, 9.0f))) / 4.0f;
   change = lerp(change, limited, far * (1.0f - p(32)) * solid); // only far away, where mist and haze are in front. Pavement and people keep their light
-  const float level = y.y + clamp(slope.y, 0.0f, 1.5f) * from;
+  const float level = lerp(y.y + clamp(slope.y, 0.0f, 1.5f) * from, usual.y, glass * usual.z);
   const float sky = lerp(saturate(y.z + slope.z * from), likeSky, railing);
   fog /= sum;
   fog = saturate(fog + clamp((fogWithValue / sum - x * fog) / (spread + 0.04f), -0.6f, 0.6f) * from);
